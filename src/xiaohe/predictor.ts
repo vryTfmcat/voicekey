@@ -8,6 +8,7 @@ export interface LexiconEntry {
   text: string;
   tones: number[];
   score: number;
+  toneKnown?: boolean;
 }
 
 export interface PredictInputItem {
@@ -85,6 +86,10 @@ export class PinyinPredictor {
       if (entry.score > existing.score) {
         existing.score = entry.score;
         existing.tones = entry.tones;
+        existing.toneKnown = entry.toneKnown;
+      } else if (entry.toneKnown && !existing.toneKnown) {
+        existing.tones = entry.tones;
+        existing.toneKnown = true;
       }
       return;
     }
@@ -105,6 +110,7 @@ export class PinyinPredictor {
           text: arr[i],
           tones: [1],
           score: 12 - i * 0.8,
+          toneKnown: false,
         });
       }
     }
@@ -118,6 +124,7 @@ export class PinyinPredictor {
           text: arr[i],
           tones: [tone],
           score: 15 - i * 0.7,
+          toneKnown: true,
         });
       }
     }
@@ -132,6 +139,7 @@ export class PinyinPredictor {
         text: hanzi,
         tones: parts.map((p) => p.tone),
         score: weight + parts.length * 18,
+        toneKnown: true,
       });
     }
 
@@ -152,11 +160,13 @@ export class PinyinPredictor {
       if (parts.length === 1 && Array.from(word).length === 1) {
         const key = parts[0].base;
         const existing = this.chars.get(key);
-        if (!existing || existing.length < 12) {
+        const alreadyPresent = existing?.some((e) => e.text === word) ?? false;
+        if (alreadyPresent || !existing || existing.length < 12) {
           this.addEntry(this.chars, key, {
             text: word,
             tones: [parts[0].tone],
             score: 4,
+            toneKnown: true,
           });
         }
       } else if (parts.length >= 2 && parts.length <= 4 && Array.from(word).length === parts.length) {
@@ -165,6 +175,7 @@ export class PinyinPredictor {
           text: word,
           tones: parts.map((p) => p.tone),
           score: 8 + parts.length * 14,
+          toneKnown: true,
         });
       }
     }

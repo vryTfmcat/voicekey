@@ -39,7 +39,7 @@ import {
 } from "./schemes.ts";
 
 export type PlayFeel = "voder" | "typing";
-export type ToneMode = "flat" | "modifier" | "digit";
+export type ToneMode = "predict" | "modifier" | "flat" | "digit";
 export type ToneNumber = 1 | 2 | 3 | 4 | 5;
 
 export type EnginePhase =
@@ -82,7 +82,10 @@ export interface SpokenItem {
   pinyin: string;
   ipa: string;
   keys: string;
+  /** Explicitly specified tone (locked for predictor scoring) */
   tone?: ToneNumber;
+  /** Auto-predicted tone actually spoken (used for display/replay without locking future phrase prediction) */
+  spokenTone?: ToneNumber;
   pause?: boolean;
 }
 
@@ -333,6 +336,7 @@ function speakTonedSyllable(
   triggerKeyCode: string,
   pending: PendingInitial | null,
   recordHistory = true,
+  lockToneInHistory = true,
 ): void {
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
@@ -394,7 +398,13 @@ function speakTonedSyllable(
   });
 
   if (recordHistory) {
-    appendHistory({ pinyin, ipa, keys: keysDisplay, tone });
+    appendHistory({
+      pinyin,
+      ipa,
+      keys: keysDisplay,
+      tone: lockToneInHistory ? tone : undefined,
+      spokenTone: tone,
+    });
   }
 }
 
@@ -471,6 +481,18 @@ function launchSustainedSyllable(
   }
 }
 
+function predictToneForNewSyllable(
+  history: readonly SpokenItem[],
+  overrides: Record<number, { len: number; text: string }>,
+  pinyin: string,
+): ToneNumber {
+  const pred = predictor.predict([...history, { pinyin }], overrides);
+  const lastSeg = pred.segments[pred.segments.length - 1];
+  const raw = lastSeg?.tones[lastSeg.tones.length - 1];
+  if (raw === 1 || raw === 2 || raw === 3 || raw === 4 || raw === 5) return raw;
+  return 1;
+}
+
 function commitSyllableByToneMode(
   pinyin: string,
   keysDisplay: string,
@@ -495,7 +517,7 @@ function commitSyllableByToneMode(
     return;
   }
 
-  if (st.toneMode === "modifier") {
+  if (st.toneMode === "predict" || st.toneMode === "modifier") {
     const modTone: ToneNumber | undefined = mods.ctrl
       ? 4
       : mods.shift
@@ -504,12 +526,17 @@ function commitSyllableByToneMode(
           ? 2
           : undefined;
     if (modTone) {
-      speakTonedSyllable(pinyin, modTone, `${keysDisplay}${modTone}`, keyCode, pending, true);
+      speakTonedSyllable(pinyin, modTone, `${keysDisplay}${modTone}`, keyCode, pending, true, true);
+      return;
+    }
+    if (st.toneMode === "predict") {
+      const predictedTone = predictToneForNewSyllable(st.history, st.overrides, pinyin);
+      speakTonedSyllable(pinyin, predictedTone, keysDisplay, keyCode, pending, true, false);
       return;
     }
     const fallbackTone = st.selectedTone !== 1 ? st.selectedTone : undefined;
     if (fallbackTone) {
-      speakTonedSyllable(pinyin, fallbackTone, `${keysDisplay}${fallbackTone}`, keyCode, pending, true);
+      speakTonedSyllable(pinyin, fallbackTone, `${keysDisplay}${fallbackTone}`, keyCode, pending, true, true);
       return;
     }
   }
@@ -570,7 +597,7 @@ export interface XiaoheState {
 export const useXiaoheStore = create<XiaoheState>((set, get) => ({
   scheme: readPref<InputSchemeId>("chimera.talkkeys.scheme", "xiaohe"),
   mode: "voder",
-  toneMode: readPref<ToneMode>("chimera.talkkeys.toneMode.v2", "modifier"),
+  toneMode: readPref<ToneMode>("chimera.talkkeys.toneMode.v3", "predict"),
   selectedTone: 1,
   bodyName: "male",
   midi: BODY_DEFAULT_MIDI.male,
@@ -623,7 +650,7 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
 
   setToneMode: (toneMode) => {
     flushAwaitingToneAsDefault();
-    writePref("chimera.talkkeys.toneMode.v2", toneMode);
+    writePref("chimera.talkkeys.toneMode.v3", toneMode);
     set({ toneMode, awaitingTone: null });
   },
 
@@ -1280,7 +1307,7 @@ export async function speakPredictedSentence(): Promise<string> {
       pinyin: before.quanpinBuffer,
       ipa: syl ? formatSyllableIpa(syl) : before.quanpinBuffer,
       keys: before.quanpinBuffer.toUpperCase(),
-      tone: before.toneMode === "flat" ? undefined : before.selectedTone,
+      tone: before.toneMode === "flat" || before.toneMode === "predict" ? undefined : before.selectedTone,
     });
   }
 

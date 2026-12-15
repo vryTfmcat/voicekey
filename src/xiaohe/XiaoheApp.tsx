@@ -47,8 +47,9 @@ const BODY_OPTIONS: { id: BodyName; label: string }[] = [
 ];
 
 const TONE_MODES: { id: ToneMode; label: string; tip: string }[] = [
-  { id: "modifier", label: "并击调", tip: "打字按住 大写键(CapsLock)=2声 · Shift=3声 · Ctrl=4声；数字 1–9 选候选字并读出" },
-  { id: "flat", label: "平调", tip: "实时平调极速连打，由整句预测自动配四声；数字 1–9 选候选字" },
+  { id: "predict", label: "预测调", tip: "无修饰默认读预测汉字声调；按住 大写键(CapsLock)=2声 · Shift=3声 · Ctrl=4声 可随时改调；数字 1–9 选候选字" },
+  { id: "flat", label: "平调", tip: "实时平调（1声）极速连打，由整句预测自动配四声；数字 1–9 选候选字" },
+  { id: "modifier", label: "并击调", tip: "无修饰默认 1 声；按住 大写键(CapsLock)=2声 · Shift=3声 · Ctrl=4声；数字 1–9 选候选字" },
   { id: "digit", label: "数字1-5", tip: "拼出音节后按数字 1–5 立即带调发声（或按空格/下个音节默认 1 声）" },
 ];
 
@@ -127,6 +128,7 @@ export function XiaoheApp() {
   const midi = useXiaoheStore((s) => s.midi);
   const micBoost = useXiaoheStore((s) => s.micBoost);
   const started = useXiaoheStore((s) => s.started);
+  const lexiconLoaded = useXiaoheStore((s) => s.lexiconLoaded);
   const sentenceSpeaking = useXiaoheStore((s) => s.sentenceSpeaking);
   const audioError = useXiaoheStore((s) => s.audioError);
   const phase = useXiaoheStore((s) => s.phase);
@@ -199,7 +201,7 @@ export function XiaoheApp() {
 
   const prediction = useMemo(
     () => predictor.predict(predictionItems, overrides, focusSegmentIdx),
-    [predictionItems, overrides, focusSegmentIdx],
+    [predictionItems, overrides, focusSegmentIdx, lexiconLoaded],
   );
   const predictionRef = useRef(prediction);
   predictionRef.current = prediction;
@@ -210,13 +212,14 @@ export function XiaoheApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (setupOpen) return;
+      const usesModifiers = toneMode === "predict" || toneMode === "modifier";
       if (e.code === "CapsLock") {
-        if (toneMode === "modifier") e.preventDefault();
+        if (usesModifiers) e.preventDefault();
         capsHeldRef.current = true;
       }
       setActiveMods({ caps: capsHeldRef.current, shift: e.shiftKey, ctrl: e.ctrlKey });
       if (e.metaKey || e.altKey) return;
-      if (e.ctrlKey && toneMode !== "modifier") return;
+      if (e.ctrlKey && !usesModifiers) return;
 
       if (e.code === "Escape") {
         e.preventDefault();
@@ -378,7 +381,7 @@ export function XiaoheApp() {
             </div>
           </div>
 
-          <div className="xh-group">
+          <div className="xh-group xh-group-feel">
             <span className="xh-group-label">发声手感</span>
             <div className="xh-mode-switch" role="group" aria-label="按键发声手感">
               <button
@@ -660,13 +663,13 @@ export function XiaoheApp() {
                     </button>
                   ))}
                 </div>
-              ) : toneMode === "modifier" ? (
+              ) : toneMode === "predict" || toneMode === "modifier" ? (
                 <div className="xh-mod-legend" aria-label="并击声调修饰键提示">
                   <span
                     className={`xh-mod-badge ${!activeMods.caps && !activeMods.shift && !activeMods.ctrl ? "is-held" : ""}`}
                     data-mod="none"
                   >
-                    <kbd>无修饰</kbd> 1声 ˉ
+                    <kbd>无修饰</kbd> {toneMode === "predict" ? "预测声调" : "1声 ˉ"}
                   </span>
                   <span
                     className={`xh-mod-badge ${activeMods.caps ? "is-held" : ""}`}
@@ -701,7 +704,7 @@ export function XiaoheApp() {
               <span>已说音节流（点击单音重放）</span>
               <button
                 type="button"
-                className="xh-ghost-btn"
+                className="xh-clear-btn"
                 disabled={history.length === 0 && !quanpinBuffer && !awaitingTone}
                 onClick={(e) => {
                   e.currentTarget.blur();
@@ -731,12 +734,12 @@ export function XiaoheApp() {
                       title={`键位 ${item.keys} · IPA [${item.ipa}] · 点击重放`}
                       onClick={(e) => {
                         e.currentTarget.blur();
-                        void replaySyllable(item.pinyin, item.keys, item.tone);
+                        void replaySyllable(item.pinyin, item.keys, item.tone ?? item.spokenTone);
                       }}
                     >
                       <span className="xh-chip-py">
                         {item.pinyin}
-                        {item.tone ? <sup>{item.tone}</sup> : null}
+                        {(item.tone ?? item.spokenTone) ? <sup>{item.tone ?? item.spokenTone}</sup> : null}
                       </span>
                       <span className="xh-chip-keys">{item.keys}</span>
                     </button>
@@ -989,11 +992,11 @@ export function XiaoheApp() {
             </div>
 
             <div className="xh-setup-guide">
-              <div className="xh-setup-guide-title">默认「并击调」声调控制（键盘左侧从上到下，顺手好记）：</div>
+              <div className="xh-setup-guide-title">默认「预测调」：不按修饰键自动读预测字声调，也可随时并击改调（顶部可切换平调 / 并击调 / 数字1-5）：</div>
               <div className="xh-setup-mod-grid">
                 <div className="xh-setup-mod-item" data-mod="none">
                   <kbd>直接按</kbd>
-                  <span>1 声（阴平 ˉ）</span>
+                  <span>自动预测声调</span>
                 </div>
                 <div className="xh-setup-mod-item" data-mod="caps">
                   <kbd>大写 CapsLock + 键</kbd>

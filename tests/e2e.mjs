@@ -51,7 +51,9 @@ try {
   await page.getByText('引擎就绪').waitFor();
   assert.equal(await page.isChecked('.xh-mic-toggle input'), true);
 
-  // 2. Verify 并击调 is active by default, CapsLock & Shift highlight live badges, and Digit2 selects candidate #2
+  // 2. Verify 预测调 is active by default, CapsLock & Shift highlight live badges,
+  // typing nihc without modifiers produces predicted tones (ni3, hao3), and Digit2 selects candidate #2
+  await page.locator('.xh-topbar-primary button.is-active', { hasText: '预测调' }).waitFor();
   await page.locator('.xh-mod-badge[data-mod="caps"]').waitFor();
   await page.keyboard.down('CapsLock');
   await page.locator('.xh-mod-badge[data-mod="caps"].is-held').waitFor();
@@ -64,6 +66,8 @@ try {
 
   await page.keyboard.type('nihc', { delay: 110 });
   await page.locator('.xh-word-seg', { hasText: '你好' }).waitFor();
+  await page.locator('.xh-chip-py', { hasText: /^ni3$/ }).waitFor();
+  await page.locator('.xh-chip-py', { hasText: /^hao3$/ }).waitFor();
 
   const cand2Text = (await page.locator('.xh-cand-btn').nth(1).locator('span').innerText()).trim();
   await page.keyboard.press('Digit2');
@@ -74,8 +78,17 @@ try {
   await page.waitForTimeout(250);
   await page.keyboard.press('Escape');
 
+  // 2b. Verify enlarged red clear button works, and switching to 平调 produces a toneless chip
+  await page.locator('.xh-clear-btn').waitFor();
+  await page.locator('.xh-clear-btn').click();
+  assert.equal(await page.locator('.xh-syllable-chip').count(), 0);
+  await page.locator('.xh-topbar-primary').getByRole('button', { name: '平调', exact: true }).click();
+  await page.keyboard.type('ni', { delay: 90 });
+  await page.locator('.xh-chip-py', { hasText: /^ni$/ }).waitFor();
+  await page.locator('.xh-topbar-primary').getByRole('button', { name: '预测调', exact: true }).click();
+
   // 3. Switch to 全拼 from row 1 and type "shuohua" -> predicts "说话"
-  await page.getByRole('button', { name: '清空' }).click();
+  await page.locator('.xh-clear-btn').click();
   await page.locator('.xh-topbar-primary').getByRole('button', { name: '全拼' }).click();
   await page.keyboard.type('shuohua', { delay: 60 });
   await page.locator('.xh-word-seg', { hasText: '说话' }).waitFor();
