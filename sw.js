@@ -2,7 +2,12 @@ const files = /*FILES*/;
 const prefix = 'talkkeys-' + self.registration.scope + '-';
 const version = prefix + '/*VERSION*/';
 self.addEventListener('install', (e) =>
-  e.waitUntil(caches.open(version).then((cache) => cache.addAll(files))),
+  e.waitUntil(
+    caches
+      .open(version)
+      .then((cache) => cache.addAll(files))
+      .then(() => self.skipWaiting()),
+  ),
 );
 self.addEventListener('activate', (e) =>
   e.waitUntil(
