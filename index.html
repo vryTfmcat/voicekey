@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#04070b">
+  <title>语键 VoiceKey · 中文发声键盘</title>
+  <meta name="description" content="语键（VoiceKey）— 基于双拼/全拼与物理声道合成的离线中文发声键盘，按键即刻发声、并击控调与离线整句预测。">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg">
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+
+    .tk-nav {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 16px;
+      color: #9ad8fb;
+      background: #060d15;
+      border-bottom: 1px solid #15354f;
+      font-size: 12px;
+      font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+
+    .tk-nav-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .tk-nav img {
+      width: 18px;
+      height: 18px;
+    }
+
+    .tk-nav small {
+      color: #7eb7d9;
+    }
+
+    .tk-nav a {
+      color: #9ad8fb;
+      text-decoration: none;
+      padding: 2px 8px;
+      border: 1px solid #1f4c70;
+      border-radius: 5px;
+    }
+
+    .tk-nav a:hover {
+      border-color: #4fb6f2;
+      color: #effbff;
+    }
+
+    #root {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: auto;
+    }
+  </style>
+</head>
+
+<body>
+  <nav class="tk-nav" aria-label="页面导航">
+    <div class="tk-nav-left">
+      <img src="./icon.svg" alt="">
+      <span>语键 VoiceKey · 中文发声键盘</span>
+      <small id="offline">准备离线资源</small>
+    </div>
+    <a href="./text.html">常用语 / 文本交流页 ↗</a>
+  </nav>
+  <div id="root"></div>
+  <script type="module" src="./live.js"></script>
+</body>
+
+</html>

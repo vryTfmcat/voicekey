@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#124b43">
+  <title>语键 VoiceKey · 常用语与文本交流页</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><img src="./icon.svg" alt="">语键 VoiceKey · 常用语与文本</div>
+    <small id="offline">准备离线资源</small>
+    <a href="./index.html" id="live">← 返回实时发声键盘</a>
+  </header>
+  <main>
+    <section class="paper">
+      <nav aria-label="输入方式">
+        <button data-mode="han">汉字</button>
+        <button data-mode="full">全拼</button>
+        <button data-mode="double">小鹤双拼</button>
+        <button data-mode="ipa">IPA</button>
+        <button data-mode="symbol">符号</button>
+      </nav>
+      <textarea id="draft" rows="3" maxlength="240" aria-label="待说内容" spellcheck="false"></textarea>
+      <div id="tones" hidden>
+        <button data-tone="1">1 ˉ</button>
+        <button data-tone="2">2 ˊ</button>
+        <button data-tone="3">3 ˇ</button>
+        <button data-tone="4">4 ˋ</button>
+        <button data-tone="5">5 轻</button>
+      </div>
+      <div id="preview"></div>
+      <div class="row edit">
+        <button id="example">填入示例</button>
+        <button id="undo">撤销</button>
+        <button id="clear">清空</button>
+        <button id="show">大字展示</button>
+      </div>
+      <div class="actions">
+        <button id="say" class="primary">▶ 说出来 <kbd>Enter</kbd></button>
+        <button id="again" disabled>重复</button>
+        <button id="stop">停止 <kbd>Esc</kbd></button>
+      </div>
+      <div class="row status">
+        <span role="status" id="message">加载声道中…</span>
+        <meter min="0" max=".18" value="0" aria-label="发声电平"></meter>
+      </div>
+      <div class="row options">
+        <label>音色 <select id="voice"><option value="male">男声</option><option value="female">女声</option><option value="child">童声</option></select></label>
+        <label>语速 <select id="rate"><option value=".75">慢速</option><option value="1" selected>正常</option><option value="1.25">快速</option></select></label>
+        <label>音高 <input type="range" id="pitch" min="-6" max="6" value="0"></label>
+        <label>音量 <input type="range" id="volume" min="0" max="100" value="80"></label>
+        <label><input type="checkbox" id="mic" checked> 外放清晰增强</label>
+      </div>
+    </section>
+    <aside>
+      <div class="row">
+        <h2>常用语</h2>
+        <button id="save">＋ 收藏当前句</button>
+      </div>
+      <p>轻触或按对应功能键即说 · Ctrl + Enter 重复</p>
+      <div id="phrases"></div>
+      <details>
+        <summary>私人符号读音</summary>
+        <p>每行填一个符号（支持组合符号）和读音，用空格分隔。读音可用汉字或带调拼音，如「◉ 你好」。仅保存在此浏览器。</p>
+        <textarea id="mapping" aria-label="私人符号读音" rows="4"></textarea>
+        <button id="saveMap">保存读音</button>
+      </details>
+    </aside>
+  </main>
+  <dialog>
+    <div id="large"></div>
+    <div class="row">
+      <button id="flip">旋转 180°</button>
+      <button id="read" class="primary">朗读</button>
+      <button id="mute">停止</button>
+      <button id="close">返回</button>
+    </div>
+  </dialog>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

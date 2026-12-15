@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="./icon.svg">
+  <title>语键 VoiceKey · 中文发声键盘</title>
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .tk-nav {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 16px;
+      color: #9ad8fb;
+      background: #060d15;
+      border-bottom: 1px solid #15354f;
+      font-size: 12px;
+      font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+    .tk-nav a {
+      color: #9ad8fb;
+      text-decoration: none;
+    }
+    #root {
+      flex: 1 1 auto;
+      min-height: 0;
+      height: auto;
+    }
+  </style>
+</head>
+<body>
+  <nav class="tk-nav">
+    <span>语键 VoiceKey · 中文发声键盘</span>
+    <a href="./text.html">常用语 / 文本交流页 ↗</a>
+  </nav>
+  <div id="root"></div>
+  <script type="module" src="./live.js"></script>
+</body>
+</html>

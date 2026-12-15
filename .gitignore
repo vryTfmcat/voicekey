@@ -1,0 +1,7 @@
+dist/
+release/
+node_modules/
+server.log
+__pycache__/
+*.pyc
+.DS_Store
