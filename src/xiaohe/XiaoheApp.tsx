@@ -1,11 +1,12 @@
 /**
  * Multi-scheme CHIMERA Speaking Keyboard UI with offline Pinyin -> Hanzi prediction,
- * candidate selection, tone modes (flat / modifier / digit 1-5), and whole-sentence playback.
+ * candidate selection, tone modes (predict / flat / modifier / digit 1-5),
+ * tone-annotated typing practice, and whole-sentence playback.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BodyName } from "../worklet/protocol.ts";
-import { KIND_ZH, LEGAL_SYLLABLES } from "./layout.ts";
 import {
+  ensureMandarinLexicon,
   handleBackspaceDown,
   handleBackspaceUp,
   handleDigitDown,
@@ -26,6 +27,8 @@ import {
   type ToneMode,
   type ToneNumber,
 } from "./keyboardAudio.ts";
+import { KIND_ZH, LEGAL_SYLLABLES } from "./layout.ts";
+import { PracticePanel } from "./PracticePanel.tsx";
 import { predictor } from "./predictor.ts";
 import {
   SCHEME_LIST,
@@ -38,7 +41,25 @@ import {
   type InputSchemeId,
   type ShuangpinSchemeId,
 } from "./schemes.ts";
+import { SetupModal } from "./SetupModal.tsx";
+import {
+  bindingsUseAlt,
+  bindingsUseControl,
+  formatBindingLabel,
+  isCodeBoundToAnyTone,
+  resolveToneFromHeldCodes,
+  type BindableTone,
+  type ToneKeyBindings,
+} from "./toneBindings.ts";
+import { ToneKeyModal } from "./ToneKeyModal.tsx";
 import { TractCanvas } from "./TractCanvas.tsx";
+
+export interface XiaoheAppProps {
+  initialPickedScheme?: InputSchemeId | null;
+  initialSetupOpen?: boolean;
+  autoActivateOnMount?: boolean;
+  initialTab?: "keyboard" | "practice";
+}
 
 const BODY_OPTIONS: { id: BodyName; label: string }[] = [
   { id: "male", label: "男" },
@@ -46,12 +67,34 @@ const BODY_OPTIONS: { id: BodyName; label: string }[] = [
   { id: "child", label: "童" },
 ];
 
-const TONE_MODES: { id: ToneMode; label: string; tip: string }[] = [
-  { id: "predict", label: "预测调", tip: "无修饰默认读预测汉字声调；按住 大写键(CapsLock)=2声 · Shift=3声 · Ctrl=4声 可随时改调；数字 1–9 选候选字" },
-  { id: "flat", label: "平调", tip: "实时平调（1声）极速连打，由整句预测自动配四声；数字 1–9 选候选字" },
-  { id: "modifier", label: "并击调", tip: "无修饰默认 1 声；按住 大写键(CapsLock)=2声 · Shift=3声 · Ctrl=4声；数字 1–9 选候选字" },
-  { id: "digit", label: "数字1-5", tip: "拼出音节后按数字 1–5 立即带调发声（或按空格/下个音节默认 1 声）" },
-];
+function buildToneModes(bindings: ToneKeyBindings): { id: ToneMode; label: string; tip: string }[] {
+  const k1 = formatBindingLabel(bindings[1]);
+  const k2 = formatBindingLabel(bindings[2]);
+  const k3 = formatBindingLabel(bindings[3]);
+  const k4 = formatBindingLabel(bindings[4]);
+  return [
+    {
+      id: "predict",
+      label: "预测调",
+      tip: `无修饰默认读预测汉字声调；按住 ${k1}=1声 · ${k2}=2声 · ${k3}=3声 · ${k4}=4声 可随时改调；数字 1–9 选候选字`,
+    },
+    {
+      id: "flat",
+      label: "平调",
+      tip: "实时平调（1声）极速连打，由整句预测自动配四声；数字 1–9 选候选字",
+    },
+    {
+      id: "modifier",
+      label: "并击调",
+      tip: `无修饰默认 1 声；按住 ${k2}=2声 · ${k3}=3声 · ${k4}=4声；数字 1–9 选候选字`,
+    },
+    {
+      id: "digit",
+      label: "数字1-5",
+      tip: "拼出音节后按数字 1–5 立即带调发声（或按空格/下个音节默认 1 声）",
+    },
+  ];
+}
 
 const TONES: { n: ToneNumber; mark: string }[] = [
   { n: 1, mark: "ˉ" },
@@ -119,10 +162,27 @@ function phaseMeta(
   }
 }
 
-export function XiaoheApp() {
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.tagName === "INPUT") {
+    const type = (el as HTMLInputElement).type;
+    return type !== "checkbox" && type !== "range" && type !== "button";
+  }
+  return el.isContentEditable;
+}
+
+export function XiaoheApp({
+  initialPickedScheme = null,
+  initialSetupOpen = true,
+  autoActivateOnMount = false,
+  initialTab,
+}: XiaoheAppProps) {
   const scheme = useXiaoheStore((s) => s.scheme);
   const mode = useXiaoheStore((s) => s.mode);
   const toneMode = useXiaoheStore((s) => s.toneMode);
+  const toneBindings = useXiaoheStore((s) => s.toneBindings);
   const selectedTone = useXiaoheStore((s) => s.selectedTone);
   const bodyName = useXiaoheStore((s) => s.bodyName);
   const midi = useXiaoheStore((s) => s.midi);
@@ -145,6 +205,7 @@ export function XiaoheApp() {
   const setScheme = useXiaoheStore((s) => s.setScheme);
   const setMode = useXiaoheStore((s) => s.setMode);
   const setToneMode = useXiaoheStore((s) => s.setToneMode);
+  const setToneBindings = useXiaoheStore((s) => s.setToneBindings);
   const setBodyName = useXiaoheStore((s) => s.setBodyName);
   const setMidi = useXiaoheStore((s) => s.setMidi);
   const setMicBoost = useXiaoheStore((s) => s.setMicBoost);
@@ -153,15 +214,105 @@ export function XiaoheApp() {
   const setFocusSegment = useXiaoheStore((s) => s.setFocusSegment);
   const clearHistory = useXiaoheStore((s) => s.clearHistory);
 
+  const [activeTab, setActiveTab] = useState<"keyboard" | "practice">(
+    () => initialTab ?? (window.location.hash === "#practice" ? "practice" : "keyboard"),
+  );
   const [largeOpen, setLargeOpen] = useState(false);
   const [largeFlipped, setLargeFlipped] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(true);
-  const [pickedScheme, setPickedScheme] = useState<InputSchemeId | null>(null);
-  const [activeMods, setActiveMods] = useState({ caps: false, shift: false, ctrl: false });
-  const capsHeldRef = useRef(false);
+  const [setupOpen, setSetupOpen] = useState(initialSetupOpen);
+  const [keybindOpen, setKeybindOpen] = useState(false);
+  const [pickedScheme, setPickedScheme] = useState<InputSchemeId | null>(initialPickedScheme);
+  const [activeTone, setActiveTone] = useState<BindableTone | undefined>(undefined);
+  const [offlineText, setOfflineText] = useState<string>(
+    () => window.__voicekeyOfflineStatus ?? "准备离线资源",
+  );
+  const [practiceTarget, setPracticeTarget] = useState<{
+    targetKeys: string | null;
+    targetTone: ToneNumber | null;
+  }>({ targetKeys: null, targetTone: null });
 
+  const heldCodesRef = useRef<Set<string>>(new Set());
+  const spaceUsedAsToneRef = useRef(false);
+  const toneBindingsRef = useRef<ToneKeyBindings>(toneBindings);
+  toneBindingsRef.current = toneBindings;
   const pointerActiveRef = useRef<Set<string>>(new Set());
   const streamEndRef = useRef<HTMLDivElement>(null);
+  const practiceClearErrorRef = useRef<(() => void) | null>(null);
+  const practiceCandidatePickRef = useRef<((digit: number) => boolean) | null>(null);
+
+  const syncActiveTone = useCallback(() => {
+    setActiveTone(resolveToneFromHeldCodes(heldCodesRef.current, toneBindingsRef.current));
+  }, []);
+
+  const registerPracticeClearError = useCallback((fn: (() => void) | null) => {
+    practiceClearErrorRef.current = fn;
+  }, []);
+
+  const registerPracticeCandidatePick = useCallback((fn: ((digit: number) => boolean) | null) => {
+    practiceCandidatePickRef.current = fn;
+  }, []);
+
+  const handlePracticeTargetChange = useCallback(
+    (info: { targetKeys: string | null; targetTone: ToneNumber | null }) => {
+      setPracticeTarget(info);
+    },
+    [],
+  );
+
+  // Load full Mandarin lexicon in background after WASM is ready
+  useEffect(() => {
+    void ensureMandarinLexicon();
+  }, []);
+
+  // Clear held modifier keys whenever bindings or modal state change
+  useEffect(() => {
+    heldCodesRef.current.clear();
+    spaceUsedAsToneRef.current = false;
+    syncActiveTone();
+  }, [toneBindings, setupOpen, keybindOpen, syncActiveTone]);
+
+  // Auto-activate if user clicked confirm during boot loading
+  useEffect(() => {
+    if (autoActivateOnMount && initialPickedScheme) {
+      setScheme(initialPickedScheme);
+      void ensureStarted();
+    }
+  }, [autoActivateOnMount, initialPickedScheme, setScheme, ensureStarted]);
+
+  // Listen to offline status events
+  useEffect(() => {
+    const onOffline = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string") setOfflineText(detail);
+    };
+    window.addEventListener("voicekey:offline", onOffline);
+    return () => window.removeEventListener("voicekey:offline", onOffline);
+  }, []);
+
+  // Sync activeTab with URL hash
+  useEffect(() => {
+    const onHashChange = () => {
+      const next = window.location.hash === "#practice" ? "practice" : "keyboard";
+      setActiveTab(next);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const switchTab = useCallback(
+    (next: "keyboard" | "practice") => {
+      if (next === activeTab) return;
+      panicSilence();
+      clearHistory();
+      setActiveTab(next);
+      if (next === "practice") {
+        window.location.hash = "practice";
+      } else if (window.location.hash === "#practice") {
+        window.history.replaceState(null, "", "#");
+      }
+    },
+    [activeTab, clearHistory],
+  );
 
   const rows = useMemo(() => rowsForScheme(scheme), [scheme]);
 
@@ -177,6 +328,18 @@ export function XiaoheApp() {
     () => (scheme === "quanpin" ? validNextLettersQuanpin(quanpinBuffer) : null),
     [scheme, quanpinBuffer],
   );
+
+  const practiceNextKey = useMemo(() => {
+    if (activeTab !== "practice" || !practiceTarget.targetKeys) return null;
+    const keys = practiceTarget.targetKeys.toLowerCase();
+    if (scheme === "quanpin") {
+      return keys.startsWith(quanpinBuffer) ? (keys[quanpinBuffer.length] ?? null) : (keys[0] ?? null);
+    }
+    if (pending) {
+      return pending.keyChar === keys[0] ? (keys[1] ?? null) : null;
+    }
+    return keys[0] ?? null;
+  }, [activeTab, practiceTarget.targetKeys, scheme, quanpinBuffer, pending]);
 
   const predictionItems = useMemo(() => {
     const items = [...history];
@@ -207,38 +370,88 @@ export function XiaoheApp() {
   predictionRef.current = prediction;
 
   const schemeMeta = SCHEME_LIST.find((x) => x.id === scheme)!;
-  const toneMeta = TONE_MODES.find((x) => x.id === toneMode)!;
+  const toneModes = useMemo(() => buildToneModes(toneBindings), [toneBindings]);
+  const toneMeta = toneModes.find((x) => x.id === toneMode)!;
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (setupOpen) return;
-      const usesModifiers = toneMode === "predict" || toneMode === "modifier";
-      if (e.code === "CapsLock") {
-        if (usesModifiers) e.preventDefault();
-        capsHeldRef.current = true;
+    const reconcileModifierFlags = (e: KeyboardEvent) => {
+      if (!e.shiftKey) {
+        heldCodesRef.current.delete("ShiftLeft");
+        heldCodesRef.current.delete("ShiftRight");
+        heldCodesRef.current.delete("Shift");
       }
-      setActiveMods({ caps: capsHeldRef.current, shift: e.shiftKey, ctrl: e.ctrlKey });
-      if (e.metaKey || e.altKey) return;
-      if (e.ctrlKey && !usesModifiers) return;
+      if (!e.ctrlKey) {
+        heldCodesRef.current.delete("ControlLeft");
+        heldCodesRef.current.delete("ControlRight");
+        heldCodesRef.current.delete("Control");
+      }
+      if (!e.altKey) {
+        heldCodesRef.current.delete("AltLeft");
+        heldCodesRef.current.delete("AltRight");
+        heldCodesRef.current.delete("Alt");
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (setupOpen || keybindOpen || isEditableTarget(e.target)) return;
+      const curBindings = toneBindingsRef.current;
+      const usesModifiers = toneMode === "predict" || toneMode === "modifier";
+      const curScheme = useXiaoheStore.getState().scheme;
+      const keyChar = codeToSchemeKey(e.code, curScheme);
+
+      reconcileModifierFlags(e);
+
+      if (e.metaKey) return;
+      if (e.altKey && (!usesModifiers || !bindingsUseAlt(curBindings))) return;
+      if (e.ctrlKey && (!usesModifiers || !bindingsUseControl(curBindings))) return;
+
+      if (usesModifiers && !keyChar && isCodeBoundToAnyTone(e.code, curBindings)) {
+        e.preventDefault();
+        if (e.code === "Space" && !e.repeat) {
+          spaceUsedAsToneRef.current = false;
+        }
+        heldCodesRef.current.add(e.code);
+        syncActiveTone();
+        return;
+      }
+
+      if (e.code === "Tab") {
+        e.preventDefault();
+        return;
+      }
 
       if (e.code === "Escape") {
         e.preventDefault();
+        heldCodesRef.current.clear();
+        spaceUsedAsToneRef.current = false;
+        syncActiveTone();
         if (largeOpen) setLargeOpen(false);
         panicSilence();
         return;
       }
       if (e.code === "Enter") {
         e.preventDefault();
-        if (!e.repeat) void speakPredictedSentence();
+        if (!e.repeat && activeTab === "keyboard") {
+          void speakPredictedSentence();
+        }
         return;
       }
-      if (e.code === "Tab") {
-        e.preventDefault();
-        if (!e.repeat) useXiaoheStore.getState().toggleMode();
-        return;
-      }
-      if (/^Digit[1-9]$/.test(e.code) && !capsHeldRef.current && !e.shiftKey && !e.ctrlKey) {
+
+      const curActiveTone = resolveToneFromHeldCodes(heldCodesRef.current, curBindings);
+      if (
+        /^Digit[1-9]$/.test(e.code) &&
+        curActiveTone === undefined &&
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.altKey
+      ) {
         const digit = Number(e.code.slice(5));
+        if (activeTab === "practice" && !useXiaoheStore.getState().awaitingTone) {
+          if (!e.repeat && practiceCandidatePickRef.current?.(digit)) {
+            e.preventDefault();
+            return;
+          }
+        }
         if (useXiaoheStore.getState().toneMode === "digit") {
           if (digit <= 5) {
             e.preventDefault();
@@ -246,12 +459,14 @@ export function XiaoheApp() {
           }
           return;
         }
-        const cand = predictionRef.current.candidates[digit - 1];
-        if (cand) {
-          e.preventDefault();
-          if (!e.repeat) {
-            pickCandidate(cand.start, cand.len, cand.text);
-            void speakCandidate(cand.text, cand.pinyins, cand.tones);
+        if (activeTab === "keyboard") {
+          const cand = predictionRef.current.candidates[digit - 1];
+          if (cand) {
+            e.preventDefault();
+            if (!e.repeat) {
+              pickCandidate(cand.start, cand.len, cand.text);
+              void speakCandidate(cand.text, cand.pinyins, cand.tones);
+            }
           }
         }
         return;
@@ -259,35 +474,69 @@ export function XiaoheApp() {
       if (e.code === "Space") {
         e.preventDefault();
         if (!e.repeat) {
-          void handleSpaceDown({ caps: capsHeldRef.current, shift: e.shiftKey, ctrl: e.ctrlKey });
+          void handleSpaceDown({ forcedTone: curActiveTone });
         }
         return;
       }
       if (e.code === "Backspace") {
         e.preventDefault();
-        if (!e.repeat) handleBackspaceDown();
+        if (!e.repeat) {
+          if (activeTab === "practice") {
+            const st = useXiaoheStore.getState();
+            if (st.pending || st.quanpinBuffer || st.awaitingTone) {
+              handleBackspaceDown({ deleteHistory: false });
+            } else {
+              practiceClearErrorRef.current?.();
+            }
+          } else {
+            handleBackspaceDown({ deleteHistory: true });
+          }
+        }
         return;
       }
 
-      const keyChar = codeToSchemeKey(e.code, useXiaoheStore.getState().scheme);
       if (keyChar) {
         e.preventDefault();
+        if (heldCodesRef.current.has("Space")) {
+          spaceUsedAsToneRef.current = true;
+        }
         if (!e.repeat) {
-          void handleLetterDown(keyChar, e.code, {
-            caps: capsHeldRef.current,
-            shift: e.shiftKey,
-            ctrl: e.ctrlKey,
-          });
+          void handleLetterDown(keyChar, e.code, { forcedTone: curActiveTone });
         }
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (setupOpen) return;
-      if (e.code === "CapsLock") {
-        capsHeldRef.current = false;
+      if (setupOpen || keybindOpen || isEditableTarget(e.target)) return;
+      const curBindings = toneBindingsRef.current;
+      const usesModifiers = toneMode === "predict" || toneMode === "modifier";
+      const curScheme = useXiaoheStore.getState().scheme;
+      const keyChar = codeToSchemeKey(e.code, curScheme);
+
+      if (e.code === "Space" && usesModifiers && isCodeBoundToAnyTone("Space", curBindings)) {
+        e.preventDefault();
+        const wasHeld = heldCodesRef.current.delete("Space");
+        const usedAsTone = spaceUsedAsToneRef.current;
+        spaceUsedAsToneRef.current = false;
+        syncActiveTone();
+        if (wasHeld && !usedAsTone) {
+          const remainingTone = resolveToneFromHeldCodes(heldCodesRef.current, curBindings);
+          void handleSpaceDown({ forcedTone: remainingTone });
+          handleSpaceUp();
+        }
+        return;
       }
-      setActiveMods({ caps: capsHeldRef.current, shift: e.shiftKey, ctrl: e.ctrlKey });
+
+      const hadCode = heldCodesRef.current.delete(e.code);
+      reconcileModifierFlags(e);
+      if (hadCode || (!keyChar && isCodeBoundToAnyTone(e.code, curBindings))) {
+        syncActiveTone();
+      }
+
+      if ((!keyChar && isCodeBoundToAnyTone(e.code, curBindings)) || e.code === "Tab") {
+        e.preventDefault();
+        return;
+      }
       if (/^Digit[1-5]$/.test(e.code) && useXiaoheStore.getState().toneMode === "digit") {
         handleDigitUp(Number(e.code.slice(5)) as ToneNumber);
         return;
@@ -300,7 +549,6 @@ export function XiaoheApp() {
         handleBackspaceUp();
         return;
       }
-      const keyChar = codeToSchemeKey(e.code, useXiaoheStore.getState().scheme);
       if (keyChar) {
         handleLetterUp(keyChar, e.code);
       }
@@ -308,8 +556,9 @@ export function XiaoheApp() {
 
     const onBlur = () => {
       pointerActiveRef.current.clear();
-      capsHeldRef.current = false;
-      setActiveMods({ caps: false, shift: false, ctrl: false });
+      heldCodesRef.current.clear();
+      spaceUsedAsToneRef.current = false;
+      syncActiveTone();
       releaseAllOnBlur();
     };
 
@@ -327,7 +576,7 @@ export function XiaoheApp() {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [setupOpen, largeOpen, toneMode, pickCandidate]);
+  }, [setupOpen, keybindOpen, largeOpen, toneMode, activeTab, pickCandidate, syncActiveTone]);
 
   useEffect(() => {
     streamEndRef.current?.scrollIntoView({ behavior: "smooth", inline: "end" });
@@ -339,11 +588,94 @@ export function XiaoheApp() {
 
   return (
     <div className="xh-shell">
-      <header className="xh-topbar">
-        <div className="xh-topbar-primary">
+      <header className="xh-header">
+        {/* Row 1: Unified Global Navigation & Engine Actions */}
+        <div className="xh-navbar">
+          <div className="xh-nav-brand">
+            <img src="./icon.svg" alt="" className="xh-nav-logo" />
+            <h1 className="xh-brand-name">语键 VoiceKey</h1>
+            <small id="offline" className="xh-offline-pill">
+              {offlineText}
+            </small>
+          </div>
+
+          <nav className="xh-nav-tabs" aria-label="主导航">
+            <button
+              type="button"
+              className={activeTab === "keyboard" ? "is-active" : ""}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                switchTab("keyboard");
+              }}
+            >
+              实时发声
+            </button>
+            <button
+              type="button"
+              className={activeTab === "practice" ? "is-active" : ""}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                switchTab("practice");
+              }}
+            >
+              打字练习
+            </button>
+            <a href="./text.html" className="xh-nav-link">
+              常用语 / 文本 ↗
+            </a>
+            <a
+              href="https://vrytfmcat.github.io/ipa-learning-desk/#unicode-sequencer"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="xh-nav-link"
+            >
+              音素机 ↗
+            </a>
+          </nav>
+
+          <div className="xh-nav-actions">
+            <button
+              type="button"
+              className="xh-guide-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setPickedScheme(scheme);
+                setSetupOpen(true);
+              }}
+            >
+              按键说明
+            </button>
+
+            <button
+              type="button"
+              className={`xh-audio-btn ${started ? "is-ready" : ""}`}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                void ensureStarted();
+              }}
+            >
+              <span className="xh-dot" data-on={started} />
+              {started ? "引擎就绪" : "激活音频"}
+            </button>
+
+            <button
+              type="button"
+              className="xh-silence-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                panicSilence();
+              }}
+            >
+              Esc 静音
+            </button>
+          </div>
+        </div>
+
+        {/* Row 2: Unified Keyboard, Tone & Voice Controls */}
+        <div className="xh-toolbar">
           <div className="xh-group">
-            <span className="xh-group-label">输入方案</span>
-            <div className="xh-seg xh-seg-lg" role="group" aria-label="输入方案">
+            <span className="xh-group-label">方案</span>
+            <div className="xh-seg" role="group" aria-label="输入方案">
               {SCHEME_LIST.map((s) => (
                 <button
                   key={s.id}
@@ -362,9 +694,9 @@ export function XiaoheApp() {
           </div>
 
           <div className="xh-group">
-            <span className="xh-group-label">声调模式</span>
-            <div className="xh-seg xh-seg-lg" role="group" aria-label="声调输入模式">
-              {TONE_MODES.map((t) => (
+            <span className="xh-group-label">声调</span>
+            <div className="xh-seg" role="group" aria-label="声调输入模式">
+              {toneModes.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -381,9 +713,9 @@ export function XiaoheApp() {
             </div>
           </div>
 
-          <div className="xh-group xh-group-feel">
-            <span className="xh-group-label">发声手感</span>
-            <div className="xh-mode-switch" role="group" aria-label="按键发声手感">
+          <div className="xh-group">
+            <span className="xh-group-label">手感</span>
+            <div className="xh-seg" role="group" aria-label="按键发声手感">
               <button
                 type="button"
                 className={mode === "voder" ? "is-active" : ""}
@@ -404,18 +736,10 @@ export function XiaoheApp() {
               >
                 流畅打字
               </button>
-              <kbd className="xh-kbd-hint">Tab</kbd>
             </div>
           </div>
-        </div>
 
-        <div className="xh-topbar-secondary">
-          <div className="xh-brand">
-            <span className="xh-dot" data-on={started} />
-            <h1>语键 · VoiceKey</h1>
-          </div>
-
-          <div className="xh-controls">
+          <div className="xh-voice-controls">
             <div className="xh-seg" role="group" aria-label="音色">
               {BODY_OPTIONS.map((b) => (
                 <button
@@ -455,325 +779,363 @@ export function XiaoheApp() {
               />
               <span>外放增强</span>
             </label>
-
-            <button
-              type="button"
-              className="xh-guide-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setPickedScheme(scheme);
-                setSetupOpen(true);
-              }}
-            >
-              按键说明
-            </button>
-
-            <button
-              type="button"
-              className={`xh-audio-btn ${started ? "is-ready" : ""}`}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                void ensureStarted();
-              }}
-            >
-              {started ? "引擎就绪" : "激活音频"}
-            </button>
-
-            <button
-              type="button"
-              className="xh-silence-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                panicSilence();
-              }}
-            >
-              Esc 静音
-            </button>
           </div>
         </div>
       </header>
 
       {audioError && <div className="xh-error">音频启动提示：{audioError}</div>}
 
-      <main className="xh-stage">
-        <section className="xh-tract-pane">
-          <div className="xh-pane-head">
-            <span>矢状面声道 · 实时气流与共振</span>
-            <span className="xh-phase-pill" data-tone={meta.tone}>
-              {meta.badge}
-            </span>
-          </div>
-          <TractCanvas />
-        </section>
-
-        <section className="xh-right-pane">
-          {/* Sentence Prediction + Whole Sentence Playback */}
-          <div className="xh-predict-card">
-            <div className="xh-card-head">
-              <span>智能预测整句（自动补全四声与变调 · 点击词块可改字）</span>
-              <span className="xh-mode-caption">{toneMeta.tip}</span>
+      {activeTab === "practice" ? (
+        <PracticePanel
+          scheme={scheme}
+          toneMode={toneMode}
+          toneBindings={toneBindings}
+          activeTone={activeTone}
+          lexiconLoaded={lexiconLoaded}
+          pending={pending}
+          awaitingTone={awaitingTone}
+          quanpinBuffer={quanpinBuffer}
+          onTargetChange={handlePracticeTargetChange}
+          onOpenKeybind={() => setKeybindOpen(true)}
+          registerClearError={registerPracticeClearError}
+          registerCandidatePick={registerPracticeCandidatePick}
+        />
+      ) : (
+        <main className="xh-stage">
+          <section className="xh-tract-pane">
+            <div className="xh-pane-head">
+              <span>矢状面声道 · 实时气流与共振</span>
+              <span className="xh-phase-pill" data-tone={meta.tone}>
+                {meta.badge}
+              </span>
             </div>
+            <TractCanvas />
+          </section>
 
-            <div className="xh-sentence-bar">
-              <div className="xh-sentence-words" aria-live="polite">
-                {prediction.segments.length === 0 ? (
-                  <span className="xh-sentence-placeholder">
-                    边敲拼音边出声，预测汉字会实时出现在这里…
-                  </span>
-                ) : (
-                  prediction.segments.map((seg, idx) => {
-                    const isFocused = idx === prediction.activeSegmentIndex;
-                    return (
-                      <button
-                        key={`${seg.start}-${seg.len}`}
-                        type="button"
-                        className={`xh-word-seg ${isFocused ? "is-focused" : ""} ${seg.locked ? "is-locked" : ""}`}
-                        title={`${seg.pinyins.map((p, k) => `${p}${seg.tones[k] ?? 1}`).join(" ")} · 点击查看候选字词`}
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          setFocusSegment(seg.start);
-                        }}
-                      >
-                        {seg.text}
-                      </button>
-                    );
-                  })
-                )}
+          <section className="xh-right-pane">
+            {/* Sentence Prediction + Whole Sentence Playback */}
+            <div className="xh-predict-card">
+              <div className="xh-card-head">
+                <span>智能预测整句（自动补全四声与变调 · 点击词块可改字）</span>
+                <span className="xh-mode-caption">{toneMeta.tip}</span>
               </div>
 
-              <div className="xh-sentence-actions">
-                <button
-                  type="button"
-                  className="xh-play-sentence-btn"
-                  disabled={prediction.segments.length === 0 && !quanpinCanCommit && !awaitingTone}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    void speakPredictedSentence();
-                  }}
-                >
-                  {sentenceSpeaking ? "🔊 播报中…" : "▶ 播放整句"} <kbd>Enter</kbd>
-                </button>
-                <button
-                  type="button"
-                  className="xh-ghost-btn"
-                  disabled={!prediction.text}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    setLargeFlipped(false);
-                    setLargeOpen(true);
-                  }}
-                >
-                  大字展示
-                </button>
-              </div>
-            </div>
-
-            {prediction.candidates.length > 0 && (
-              <div className="xh-candidates" aria-label="候选词">
-                <span className="xh-cand-label">
-                  {toneMode === "digit" ? "候选（点击选字读出 · 1–5 键定调）：" : "候选（按 1–9 或点击选字读出）："}
-                </span>
-                {prediction.candidates.map((cand, idx) => {
-                  const activeSeg = prediction.segments[prediction.activeSegmentIndex];
-                  const isChosen =
-                    activeSeg &&
-                    activeSeg.start === cand.start &&
-                    activeSeg.len === cand.len &&
-                    activeSeg.text === cand.text;
-                  return (
-                    <button
-                      key={`${cand.start}-${cand.len}-${cand.text}`}
-                      type="button"
-                      className={`xh-cand-btn ${isChosen ? "is-chosen" : ""}`}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        pickCandidate(cand.start, cand.len, cand.text);
-                        void speakCandidate(cand.text, cand.pinyins, cand.tones);
-                      }}
-                    >
-                      {toneMode !== "digit" && idx < 9 && <kbd className="xh-cand-num">{idx + 1}</kbd>}
-                      <span>{cand.text}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            <div className="xh-live-strip">
-              <div className="xh-live-status">
-                {awaitingTone ? (
-                  <>
-                    <span className="xh-tag amber">等声调</span>
-                    <strong>{awaitingTone.pinyin}</strong>
-                    <span className="xh-hint">按 1–5 定调发声（或按空格/下字默认 1 声）</span>
-                  </>
-                ) : scheme === "quanpin" && quanpinBuffer ? (
-                  <>
-                    <span className="xh-tag cyan">全拼缓冲</span>
-                    <strong>{quanpinBuffer}</strong>
-                    <span className="xh-hint">
-                      {quanpinCanCommit
-                        ? toneMode === "digit"
-                          ? "已是完整音节（可按 Space / 1-5 上音，或继续输入）"
-                          : "已是完整音节（按 Space 上音，或继续输入）"
-                        : "继续输入完整韵母"}
-                    </span>
-                  </>
-                ) : pending ? (
-                  <>
-                    <kbd className="xh-mini-key amber">{pending.keyChar.toUpperCase()}</kbd>
-                    <span className="xh-arrow">+</span>
-                    <kbd className="xh-mini-key cyan">?</kbd>
-                    <strong>{pending.initial || "零声母"}…</strong>
-                    <span className="xh-ipa-tag">/{pending.ipa}/</span>
-                    <span className="xh-hint">{KIND_ZH[pending.kind]}</span>
-                  </>
-                ) : activeSyllable ? (
-                  <>
-                    <span className="xh-tag green">{activeSyllable.keys}</span>
-                    <strong>
-                      {activeSyllable.pinyin}
-                      {activeSyllable.tone ?? ""}
-                    </strong>
-                    <span className="xh-ipa-tag">[{activeSyllable.ipa}]</span>
-                  </>
-                ) : (
-                  <span className="xh-hint">
-                    当前：{schemeMeta.description}
-                  </span>
-                )}
-              </div>
-
-              {toneMode === "digit" ? (
-                <div className="xh-tone-pills" aria-label="声调按钮">
-                  {TONES.map((t) => (
-                    <button
-                      key={t.n}
-                      type="button"
-                      className={`xh-tone-pill ${selectedTone === t.n ? "is-selected" : ""} ${pressedCodes[`Digit${t.n}`] ? "is-pressed" : ""}`}
-                      title={`声调 ${t.n} (${t.mark})`}
-                      onClick={(e) => {
-                        e.currentTarget.blur();
-                        void handleDigitDown(t.n);
-                        setTimeout(() => handleDigitUp(t.n), 120);
-                      }}
-                    >
-                      {t.n}
-                      <small>{t.mark}</small>
-                    </button>
-                  ))}
-                </div>
-              ) : toneMode === "predict" || toneMode === "modifier" ? (
-                <div className="xh-mod-legend" aria-label="并击声调修饰键提示">
-                  <span
-                    className={`xh-mod-badge ${!activeMods.caps && !activeMods.shift && !activeMods.ctrl ? "is-held" : ""}`}
-                    data-mod="none"
-                  >
-                    <kbd>无修饰</kbd> {toneMode === "predict" ? "预测声调" : "1声 ˉ"}
-                  </span>
-                  <span
-                    className={`xh-mod-badge ${activeMods.caps ? "is-held" : ""}`}
-                    data-mod="caps"
-                  >
-                    <kbd>大写 Caps</kbd> 2声 ˊ
-                  </span>
-                  <span
-                    className={`xh-mod-badge ${activeMods.shift ? "is-held" : ""}`}
-                    data-mod="shift"
-                  >
-                    <kbd>Shift</kbd> 3声 ˇ
-                  </span>
-                  <span
-                    className={`xh-mod-badge ${activeMods.ctrl ? "is-held" : ""}`}
-                    data-mod="ctrl"
-                  >
-                    <kbd>Ctrl</kbd> 4声 ˋ
-                  </span>
-                </div>
-              ) : (
-                <div className="xh-flat-hint">
-                  数字 <kbd>1–9</kbd> 选候选字并读出 · <kbd>Enter</kbd> 播整句
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Spoken Syllable Stream + Quick Demos */}
-          <div className="xh-stream-card">
-            <div className="xh-card-head">
-              <span>已说音节流（点击单音重放）</span>
-              <button
-                type="button"
-                className="xh-clear-btn"
-                disabled={history.length === 0 && !quanpinBuffer && !awaitingTone}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  clearHistory();
-                }}
-              >
-                清空
-              </button>
-            </div>
-
-            <div className="xh-stream-list">
-              {history.length === 0 ? (
-                <span className="xh-stream-empty">
-                  敲完词语后按 <code>Enter</code> 可用标准四声与变调朗读整句；敲 <code>Space</code> 可插逗号停顿
-                </span>
-              ) : (
-                history.map((item) =>
-                  item.pause ? (
-                    <span key={item.id} className="xh-pause-dot" title="逗号停顿">
-                      ，
+              <div className="xh-sentence-bar">
+                <div className="xh-sentence-words" aria-live="polite">
+                  {prediction.segments.length === 0 ? (
+                    <span className="xh-sentence-placeholder">
+                      边敲拼音边出声，预测汉字会实时出现在这里…
                     </span>
                   ) : (
+                    prediction.segments.map((seg, idx) => {
+                      const isFocused = idx === prediction.activeSegmentIndex;
+                      return (
+                        <button
+                          key={`${seg.start}-${seg.len}`}
+                          type="button"
+                          className={`xh-word-seg ${isFocused ? "is-focused" : ""} ${seg.locked ? "is-locked" : ""}`}
+                          title={`${seg.pinyins.map((p, k) => `${p}${seg.tones[k] ?? 1}`).join(" ")} · 点击查看候选字词`}
+                          onClick={(e) => {
+                            e.currentTarget.blur();
+                            setFocusSegment(seg.start);
+                          }}
+                        >
+                          {seg.text}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="xh-sentence-actions">
+                  <button
+                    type="button"
+                    className="xh-play-sentence-btn"
+                    disabled={prediction.segments.length === 0 && !quanpinCanCommit && !awaitingTone}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      void speakPredictedSentence();
+                    }}
+                  >
+                    {sentenceSpeaking ? "🔊 播报中…" : "▶ 播放整句"} <kbd>Enter</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    className="xh-ghost-btn"
+                    disabled={!prediction.text}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      setLargeFlipped(false);
+                      setLargeOpen(true);
+                    }}
+                  >
+                    大字展示
+                  </button>
+                </div>
+              </div>
+
+              {prediction.candidates.length > 0 && (
+                <div className="xh-candidates" aria-label="候选词">
+                  <span className="xh-cand-label">
+                    {toneMode === "digit"
+                      ? "候选（点击选字读出 · 1–5 键定调）："
+                      : "候选（按 1–9 或点击选字读出）："}
+                  </span>
+                  {prediction.candidates.map((cand, idx) => {
+                    const activeSeg = prediction.segments[prediction.activeSegmentIndex];
+                    const isChosen =
+                      activeSeg &&
+                      activeSeg.start === cand.start &&
+                      activeSeg.len === cand.len &&
+                      activeSeg.text === cand.text;
+                    return (
+                      <button
+                        key={`${cand.start}-${cand.len}-${cand.text}`}
+                        type="button"
+                        className={`xh-cand-btn ${isChosen ? "is-chosen" : ""}`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          pickCandidate(cand.start, cand.len, cand.text);
+                          void speakCandidate(cand.text, cand.pinyins, cand.tones);
+                        }}
+                      >
+                        {toneMode !== "digit" && idx < 9 && <kbd className="xh-cand-num">{idx + 1}</kbd>}
+                        <span>{cand.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="xh-live-strip">
+                <div className="xh-live-status">
+                  {awaitingTone ? (
+                    <>
+                      <span className="xh-tag amber">等声调</span>
+                      <strong>{awaitingTone.pinyin}</strong>
+                      <span className="xh-hint">按 1–5 定调发声（或按空格/下字默认 1 声）</span>
+                    </>
+                  ) : scheme === "quanpin" && quanpinBuffer ? (
+                    <>
+                      <span className="xh-tag cyan">全拼缓冲</span>
+                      <strong>{quanpinBuffer}</strong>
+                      <span className="xh-hint">
+                        {quanpinCanCommit
+                          ? toneMode === "digit"
+                            ? "已是完整音节（可按 Space / 1-5 上音，或继续输入）"
+                            : "已是完整音节（按 Space 上音，或继续输入）"
+                          : "继续输入完整韵母"}
+                      </span>
+                    </>
+                  ) : pending ? (
+                    <>
+                      <kbd className="xh-mini-key amber">{pending.keyChar.toUpperCase()}</kbd>
+                      <span className="xh-arrow">+</span>
+                      <kbd className="xh-mini-key cyan">?</kbd>
+                      <strong>{pending.initial || "零声母"}…</strong>
+                      <span className="xh-ipa-tag">/{pending.ipa}/</span>
+                      <span className="xh-hint">{KIND_ZH[pending.kind]}</span>
+                    </>
+                  ) : activeSyllable ? (
+                    <>
+                      <span className="xh-tag green">{activeSyllable.keys}</span>
+                      <strong>
+                        {activeSyllable.pinyin}
+                        {activeSyllable.tone ?? ""}
+                      </strong>
+                      <span className="xh-ipa-tag">[{activeSyllable.ipa}]</span>
+                    </>
+                  ) : (
+                    <span className="xh-hint">当前：{schemeMeta.description}</span>
+                  )}
+                </div>
+
+                {toneMode === "digit" ? (
+                  <div className="xh-tone-pills" aria-label="声调按钮">
+                    {TONES.map((t) => (
+                      <button
+                        key={t.n}
+                        type="button"
+                        className={`xh-tone-pill ${selectedTone === t.n ? "is-selected" : ""} ${pressedCodes[`Digit${t.n}`] ? "is-pressed" : ""}`}
+                        title={`声调 ${t.n} (${t.mark})`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          void handleDigitDown(t.n);
+                          setTimeout(() => handleDigitUp(t.n), 120);
+                        }}
+                      >
+                        {t.n}
+                        <small>{t.mark}</small>
+                      </button>
+                    ))}
+                  </div>
+                ) : toneMode === "predict" ? (
+                  <div className="xh-mod-legend" aria-label="并击声调修饰键提示">
+                    <span
+                      className={`xh-mod-badge ${activeTone === undefined ? "is-held" : ""}`}
+                      data-mod="none"
+                    >
+                      <kbd>无修饰</kbd> 预测声调
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 1 ? "is-held" : ""}`}
+                      data-tone-key="1"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[1])}</kbd> 1声 ˉ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 2 ? "is-held" : ""}`}
+                      data-tone-key="2"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[2])}</kbd> 2声 ˊ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 3 ? "is-held" : ""}`}
+                      data-tone-key="3"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[3])}</kbd> 3声 ˇ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 4 ? "is-held" : ""}`}
+                      data-tone-key="4"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[4])}</kbd> 4声 ˋ
+                    </span>
                     <button
-                      key={item.id}
                       type="button"
-                      className="xh-syllable-chip"
-                      title={`键位 ${item.keys} · IPA [${item.ipa}] · 点击重放`}
+                      className="xh-keybind-inline-btn"
+                      title="自定义声调按键或切换双手预设"
                       onClick={(e) => {
                         e.currentTarget.blur();
-                        void replaySyllable(item.pinyin, item.keys, item.tone ?? item.spokenTone);
+                        setKeybindOpen(true);
                       }}
                     >
-                      <span className="xh-chip-py">
-                        {item.pinyin}
-                        {(item.tone ?? item.spokenTone) ? <sup>{item.tone ?? item.spokenTone}</sup> : null}
-                      </span>
-                      <span className="xh-chip-keys">{item.keys}</span>
+                      ⚙ 声调键位
                     </button>
-                  ),
-                )
-              )}
-              <div ref={streamEndRef} />
+                  </div>
+                ) : toneMode === "modifier" ? (
+                  <div className="xh-mod-legend" aria-label="并击声调修饰键提示">
+                    <span
+                      className={`xh-mod-badge ${activeTone === undefined ? "is-held" : ""}`}
+                      data-mod="none"
+                    >
+                      <kbd>直接按</kbd> 1声 ˉ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 2 ? "is-held" : ""}`}
+                      data-tone-key="2"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[2])}</kbd> 2声 ˊ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 3 ? "is-held" : ""}`}
+                      data-tone-key="3"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[3])}</kbd> 3声 ˇ
+                    </span>
+                    <span
+                      className={`xh-mod-badge ${activeTone === 4 ? "is-held" : ""}`}
+                      data-tone-key="4"
+                    >
+                      <kbd>{formatBindingLabel(toneBindings[4])}</kbd> 4声 ˋ
+                    </span>
+                    <button
+                      type="button"
+                      className="xh-keybind-inline-btn"
+                      title="自定义声调按键或切换双手预设"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        setKeybindOpen(true);
+                      }}
+                    >
+                      ⚙ 声调键位
+                    </button>
+                  </div>
+                ) : (
+                  <div className="xh-flat-hint">
+                    数字 <kbd>1–9</kbd> 选候选字并读出 · <kbd>Enter</kbd> 播整句
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="xh-demos">
-              <span className="xh-demo-label">快速试听：</span>
-              {DEMO_PHRASES.map((d) => (
+            {/* Spoken Syllable Stream + Quick Demos */}
+            <div className="xh-stream-card">
+              <div className="xh-card-head">
+                <span>已说音节流（点击单音重放）</span>
                 <button
-                  key={d.label}
                   type="button"
-                  className="xh-demo-btn"
+                  className="xh-clear-btn"
+                  disabled={history.length === 0 && !quanpinBuffer && !awaitingTone}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    void playDemoPhrase(
-                      d.items.map((it) => ({
-                        pinyin: it.pinyin,
-                        keys: it.keysByScheme[scheme],
-                      })),
-                    );
+                    clearHistory();
                   }}
                 >
-                  <span>{d.label}</span>
-                  <small>{d.items.map((it) => it.keysByScheme[scheme]).join("·")}</small>
+                  清空
                 </button>
-              ))}
+              </div>
+
+              <div className="xh-stream-list">
+                {history.length === 0 ? (
+                  <span className="xh-stream-empty">
+                    敲完词语后按 <code>Enter</code> 可用标准四声与变调朗读整句；敲 <code>Space</code> 可插逗号停顿
+                  </span>
+                ) : (
+                  history.map((item) =>
+                    item.pause ? (
+                      <span key={item.id} className="xh-pause-dot" title="逗号停顿">
+                        ，
+                      </span>
+                    ) : (
+                      <button
+                        key={item.id}
+                        type="button"
+                        className="xh-syllable-chip"
+                        title={`键位 ${item.keys} · IPA [${item.ipa}] · 点击重放`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          void replaySyllable(item.pinyin, item.keys, item.tone ?? item.spokenTone);
+                        }}
+                      >
+                        <span className="xh-chip-py">
+                          {item.pinyin}
+                          {(item.tone ?? item.spokenTone) ? <sup>{item.tone ?? item.spokenTone}</sup> : null}
+                        </span>
+                        <span className="xh-chip-keys">{item.keys}</span>
+                      </button>
+                    ),
+                  )
+                )}
+                <div ref={streamEndRef} />
+              </div>
+
+              <div className="xh-demos">
+                <span className="xh-demo-label">快速试听：</span>
+                {DEMO_PHRASES.map((d) => (
+                  <button
+                    key={d.label}
+                    type="button"
+                    className="xh-demo-btn"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      void playDemoPhrase(
+                        d.items.map((it) => ({
+                          pinyin: it.pinyin,
+                          keys: it.keysByScheme[scheme],
+                        })),
+                      );
+                    }}
+                  >
+                    <span>{d.label}</span>
+                    <small>{d.items.map((it) => it.keysByScheme[scheme]).join("·")}</small>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        </section>
-      </main>
+          </section>
+        </main>
+      )}
 
       <section className="xh-keyboard-wrap" aria-label="多方案发声键盘">
         <div className="xh-kb-header">
@@ -822,6 +1184,7 @@ export function XiaoheApp() {
                 const isInvalidFlash = invalidFlashKey === keyChar;
                 const isActiveSound =
                   activeSyllable?.keyCode === code && phase === "vowel_holding";
+                const isPracticeNext = practiceNextKey === keyChar;
 
                 const classes = [
                   "xh-key",
@@ -835,6 +1198,7 @@ export function XiaoheApp() {
                   shuangpinMatch?.isAlias ? "is-alias-target" : "",
                   isDimmed ? "is-dimmed" : "",
                   isInvalidFlash ? "is-invalid-flash" : "",
+                  isPracticeNext ? "is-practice-next" : "",
                 ]
                   .filter(Boolean)
                   .join(" ");
@@ -848,9 +1212,10 @@ export function XiaoheApp() {
                       e.preventDefault();
                       pointerActiveRef.current.add(code);
                       void handleLetterDown(keyChar, code, {
-                        caps: capsHeldRef.current,
-                        shift: e.shiftKey,
-                        ctrl: e.ctrlKey,
+                        forcedTone: resolveToneFromHeldCodes(
+                          heldCodesRef.current,
+                          toneBindingsRef.current,
+                        ),
                       });
                     }}
                     onPointerUp={() => {
@@ -902,10 +1267,10 @@ export function XiaoheApp() {
               className="xh-util-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
-                useXiaoheStore.getState().toggleMode();
+                panicSilence();
               }}
             >
-              Tab 切换手感
+              Esc 静音
             </button>
             <button
               type="button"
@@ -913,7 +1278,12 @@ export function XiaoheApp() {
               onPointerDown={(e) => {
                 e.preventDefault();
                 pointerActiveRef.current.add("Space");
-                void handleSpaceDown({ caps: capsHeldRef.current, shift: e.shiftKey, ctrl: e.ctrlKey });
+                void handleSpaceDown({
+                  forcedTone: resolveToneFromHeldCodes(
+                    heldCodesRef.current,
+                    toneBindingsRef.current,
+                  ),
+                });
               }}
               onPointerUp={() => {
                 if (pointerActiveRef.current.delete("Space")) handleSpaceUp();
@@ -934,7 +1304,16 @@ export function XiaoheApp() {
               onPointerDown={(e) => {
                 e.preventDefault();
                 pointerActiveRef.current.add("Backspace");
-                handleBackspaceDown();
+                if (activeTab === "practice") {
+                  const st = useXiaoheStore.getState();
+                  if (st.pending || st.quanpinBuffer || st.awaitingTone) {
+                    handleBackspaceDown({ deleteHistory: false });
+                  } else {
+                    practiceClearErrorRef.current?.();
+                  }
+                } else {
+                  handleBackspaceDown({ deleteHistory: true });
+                }
               }}
               onPointerUp={() => {
                 if (pointerActiveRef.current.delete("Backspace")) handleBackspaceUp();
@@ -948,7 +1327,10 @@ export function XiaoheApp() {
             <button
               type="button"
               className="xh-util-btn is-enter"
-              disabled={prediction.segments.length === 0 && !quanpinCanCommit && !awaitingTone}
+              disabled={
+                activeTab === "practice" ||
+                (prediction.segments.length === 0 && !quanpinCanCommit && !awaitingTone)
+              }
               onClick={(e) => {
                 e.currentTarget.blur();
                 void speakPredictedSentence();
@@ -961,83 +1343,31 @@ export function XiaoheApp() {
       </section>
 
       {setupOpen && (
-        <div className="xh-setup-backdrop" role="dialog" aria-modal="true" aria-label="选择输入方案与按键说明">
-          <div className="xh-setup-card">
-            <div className="xh-setup-head">
-              <h2>语键 VoiceKey · 选择拼音方案开始说话</h2>
-              <p>中文实时发声键盘：每次进入请先确认双拼方案或全拼，按键即刻发声并实时预测汉字</p>
-            </div>
+        <SetupModal
+          scheme={scheme}
+          pickedScheme={pickedScheme}
+          onPickScheme={setPickedScheme}
+          toneBindings={toneBindings}
+          onOpenKeybind={() => {
+            setSetupOpen(false);
+            setKeybindOpen(true);
+          }}
+          onConfirm={() => {
+            if (!pickedScheme) return;
+            setScheme(pickedScheme);
+            void ensureStarted();
+            setSetupOpen(false);
+          }}
+        />
+      )}
 
-            <div className="xh-setup-schemes" role="radiogroup" aria-label="可选拼音方案">
-              {SCHEME_LIST.map((s) => {
-                const selected = pickedScheme === s.id;
-                const wasLast = scheme === s.id;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    className={`xh-setup-scheme-card ${selected ? "is-selected" : ""}`}
-                    onClick={() => setPickedScheme(s.id)}
-                  >
-                    <div className="xh-setup-scheme-top">
-                      <strong>{s.label}</strong>
-                      {wasLast && <span className="xh-setup-last">上次使用</span>}
-                    </div>
-                    <span>{s.description}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="xh-setup-guide">
-              <div className="xh-setup-guide-title">默认「预测调」：不按修饰键自动读预测字声调，也可随时并击改调（顶部可切换平调 / 并击调 / 数字1-5）：</div>
-              <div className="xh-setup-mod-grid">
-                <div className="xh-setup-mod-item" data-mod="none">
-                  <kbd>直接按</kbd>
-                  <span>自动预测声调</span>
-                </div>
-                <div className="xh-setup-mod-item" data-mod="caps">
-                  <kbd>大写 CapsLock + 键</kbd>
-                  <span>2 声（阳平 ˊ）</span>
-                </div>
-                <div className="xh-setup-mod-item" data-mod="shift">
-                  <kbd>Shift + 键</kbd>
-                  <span>3 声（上声 ˇ）</span>
-                </div>
-                <div className="xh-setup-mod-item" data-mod="ctrl">
-                  <kbd>Ctrl + 键</kbd>
-                  <span>4 声（去声 ˋ）</span>
-                </div>
-              </div>
-              <div className="xh-setup-shortcuts">
-                <span><kbd>1–9</kbd> 选候选字并读出</span>
-                <span><kbd>Enter</kbd> 播放整句（标准四声与变调）</span>
-                <span><kbd>Tab</kbd> 切换 Voder / 打字手感</span>
-                <span><kbd>Esc</kbd> 立即静音</span>
-              </div>
-            </div>
-
-            <div className="xh-setup-footer">
-              <button
-                type="button"
-                className="xh-setup-confirm"
-                disabled={pickedScheme === null}
-                onClick={() => {
-                  if (!pickedScheme) return;
-                  setScheme(pickedScheme);
-                  void ensureStarted();
-                  setSetupOpen(false);
-                }}
-              >
-                {pickedScheme
-                  ? `使用「${SCHEME_LIST.find((x) => x.id === pickedScheme)!.label}」开始发声并激活音频`
-                  : "请先在上方点击选择一个输入方案"}
-              </button>
-            </div>
-          </div>
-        </div>
+      {keybindOpen && (
+        <ToneKeyModal
+          bindings={toneBindings}
+          scheme={scheme}
+          onChange={setToneBindings}
+          onClose={() => setKeybindOpen(false)}
+        />
       )}
 
       {largeOpen && (

@@ -15,27 +15,128 @@ export interface ChimeraExports {
   [name: string]: Fn | WebAssembly.Memory;
 }
 
+export interface ChimeraLoadProgress {
+  phase: "downloading" | "compiling" | "ready" | "error";
+  loaded: number;
+  total: number;
+  percent: number;
+  error?: string;
+}
+
+const FALLBACK_WASM_BYTES = 1_360_000;
+
 let module: WebAssembly.Module | null = null;
 let exports: ChimeraExports | null = null;
 let loading: Promise<void> | null = null;
+let lastProgress: ChimeraLoadProgress = {
+  phase: "downloading",
+  loaded: 0,
+  total: FALLBACK_WASM_BYTES,
+  percent: 0,
+};
+const progressListeners = new Set<(p: ChimeraLoadProgress) => void>();
+
+function emitProgress(next: ChimeraLoadProgress): void {
+  lastProgress = next;
+  for (const fn of progressListeners) fn(next);
+}
+
+export function getChimeraProgress(): ChimeraLoadProgress {
+  return lastProgress;
+}
+
+export function subscribeChimeraProgress(listener: (p: ChimeraLoadProgress) => void): () => void {
+  progressListeners.add(listener);
+  listener(lastProgress);
+  return () => {
+    progressListeners.delete(listener);
+  };
+}
+
+async function fetchWasmBytes(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`engine: ${url}: HTTP ${res.status}`);
+
+  const rawLen = Number(res.headers.get("content-length") || 0);
+  const compressed = Boolean(res.headers.get("content-encoding"));
+  const declaredTotal = Number.isFinite(rawLen) && rawLen > 0 ? rawLen : 0;
+
+  if (!res.body?.getReader) {
+    const buf = await res.arrayBuffer();
+    emitProgress({ phase: "compiling", loaded: buf.byteLength, total: buf.byteLength, percent: 97 });
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    chunks.push(value);
+    loaded += value.byteLength;
+    const estTotal = compressed || loaded > declaredTotal ? Math.max(declaredTotal, FALLBACK_WASM_BYTES, loaded) : Math.max(declaredTotal, FALLBACK_WASM_BYTES);
+    const percent = Math.min(96, Math.max(1, Math.round((loaded / estTotal) * 96)));
+    emitProgress({
+      phase: "downloading",
+      loaded,
+      total: estTotal,
+      percent,
+    });
+  }
+
+  const buffer = new ArrayBuffer(loaded);
+  const bytes = new Uint8Array(buffer);
+  let offset = 0;
+  for (const c of chunks) {
+    bytes.set(c, offset);
+    offset += c.byteLength;
+  }
+  emitProgress({ phase: "compiling", loaded, total: loaded, percent: 97 });
+  return buffer;
+}
 
 /** Compile and instantiate the engine (once). `source`: the wasm bytes or a URL (default: the bundled build). */
 export function initChimera(source?: BufferSource | string): Promise<void> {
+  if (exports) {
+    emitProgress({ phase: "ready", loaded: lastProgress.loaded, total: lastProgress.total, percent: 100 });
+    return Promise.resolve();
+  }
   if (loading) return loading;
+  emitProgress({ phase: "downloading", loaded: 0, total: FALLBACK_WASM_BYTES, percent: 0 });
   loading = (async () => {
-    let mod: WebAssembly.Module;
-    if (source && typeof source !== "string") mod = await WebAssembly.compile(source);
-    else {
-      const url = source ?? (await import("./chimera.wasm?url")).default;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`engine: ${url}: HTTP ${res.status}`);
-      mod = await WebAssembly.compile(await res.arrayBuffer());
+    try {
+      let mod: WebAssembly.Module;
+      let loadedBytes = FALLBACK_WASM_BYTES;
+      if (source && typeof source !== "string") {
+        loadedBytes = source.byteLength;
+        emitProgress({ phase: "compiling", loaded: loadedBytes, total: loadedBytes, percent: 97 });
+        mod = await WebAssembly.compile(source);
+      } else {
+        const url = source ?? (await import("./chimera.wasm?url")).default;
+        const bytes = await fetchWasmBytes(url);
+        loadedBytes = bytes.byteLength;
+        mod = await WebAssembly.compile(bytes);
+      }
+      if (WebAssembly.Module.imports(mod).length) throw new Error("engine: the wasm module must not have imports");
+      exports = (await WebAssembly.instantiate(mod, {})).exports as unknown as ChimeraExports;
+      module = mod;
+      emitProgress({ phase: "ready", loaded: loadedBytes, total: loadedBytes, percent: 100 });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      emitProgress({
+        phase: "error",
+        loaded: lastProgress.loaded,
+        total: lastProgress.total,
+        percent: lastProgress.percent,
+        error: msg,
+      });
+      loading = null; // a failed load may be retried
+      throw err;
     }
-    if (WebAssembly.Module.imports(mod).length) throw new Error("engine: the wasm module must not have imports");
-    exports = (await WebAssembly.instantiate(mod, {})).exports as unknown as ChimeraExports;
-    module = mod;
   })();
-  loading.catch(() => (loading = null)); // a failed load may be retried
   return loading;
 }
 

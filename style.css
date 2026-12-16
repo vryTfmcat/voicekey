@@ -26,9 +26,25 @@ nav,
 header {
   padding: 25px 0;
 }
-header a {
+.header-links {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+header a {
   color: #125b50;
+}
+.nav-pill {
+  padding: 4px 10px;
+  border: 1px solid #125b50;
+  border-radius: 8px;
+  text-decoration: none;
+  font-size: 14px;
+}
+.nav-pill:hover {
+  background: #edf4ee;
 }
 small,
 p {

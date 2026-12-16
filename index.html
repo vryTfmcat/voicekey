@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-defer-sw="1">
 
 <head>
   <meta charset="utf-8">
@@ -10,72 +10,172 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg">
   <style>
-    body {
-      display: flex;
-      flex-direction: column;
+    html,
+    body,
+    #root {
+      margin: 0;
       height: 100%;
+      background: #04070b;
+      color: #effbff;
+      font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
     }
 
-    .tk-nav {
-      flex: 0 0 auto;
+    .vk-boot-shell {
+      height: 100%;
+      max-width: 1520px;
+      margin: 0 auto;
+      padding: 6px 12px 10px;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .vk-boot-nav {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 6px 16px;
-      color: #9ad8fb;
-      background: #060d15;
-      border-bottom: 1px solid #15354f;
-      font-size: 12px;
-      font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      background: #080f18;
+      border: 1px solid #245880;
+      border-radius: 10px;
+      font-size: 13px;
     }
 
-    .tk-nav-left {
+    .vk-boot-brand {
       display: flex;
       align-items: center;
-      gap: 10px;
-    }
-
-    .tk-nav img {
-      width: 18px;
-      height: 18px;
-    }
-
-    .tk-nav small {
-      color: #7eb7d9;
-    }
-
-    .tk-nav a {
+      gap: 8px;
       color: #9ad8fb;
-      text-decoration: none;
+      font-weight: 700;
+    }
+
+    .vk-boot-brand img {
+      width: 20px;
+      height: 20px;
+    }
+
+    .vk-boot-pill {
+      font-size: 11px;
+      font-weight: 500;
+      color: #7eb7d9;
       padding: 2px 8px;
-      border: 1px solid #1f4c70;
-      border-radius: 5px;
+      border: 1px solid #1b4363;
+      border-radius: 999px;
+      background: #050c14;
     }
 
-    .tk-nav a:hover {
+    .vk-boot-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .vk-boot-tab {
+      padding: 4px 10px;
+      border-radius: 7px;
+      border: 1px solid #1b4363;
+      color: #9ad8fb;
+      background: #050c14;
+      text-decoration: none;
+      font-size: 12.5px;
+    }
+
+    .vk-boot-tab.is-active {
       border-color: #4fb6f2;
-      color: #effbff;
+      color: #ffffff;
+      background: rgba(79, 182, 242, 0.2);
     }
 
-    #root {
-      flex: 1 1 auto;
-      min-height: 0;
-      height: auto;
+    .vk-boot-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .vk-boot-card {
+      width: min(520px, 100%);
+      padding: 22px 24px;
+      background: #08121d;
+      border: 1px solid #2b6796;
+      border-radius: 14px;
+      box-shadow: 0 0 32px rgba(79, 182, 242, 0.14);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .vk-boot-card h1 {
+      margin: 0;
+      font-size: 18px;
+      color: #ffffff;
+    }
+
+    .vk-boot-card p {
+      margin: 0;
+      font-size: 13px;
+      color: #9ad8fb;
+      line-height: 1.55;
+    }
+
+    .vk-boot-track {
+      height: 6px;
+      border-radius: 999px;
+      background: #040910;
+      border: 1px solid #15354f;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .vk-boot-bar {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 42%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2a78ae, #4fb6f2, #5be381);
+      animation: vk-indet 1.25s ease-in-out infinite;
+    }
+
+    @keyframes vk-indet {
+      0% {
+        transform: translateX(-110%);
+      }
+      100% {
+        transform: translateX(260%);
+      }
     }
   </style>
 </head>
 
 <body>
-  <nav class="tk-nav" aria-label="页面导航">
-    <div class="tk-nav-left">
-      <img src="./icon.svg" alt="">
-      <span>语键 VoiceKey · 中文发声键盘</span>
-      <small id="offline">准备离线资源</small>
+  <div id="root">
+    <div class="vk-boot-shell">
+      <header class="vk-boot-nav">
+        <div class="vk-boot-brand">
+          <img src="./icon.svg" alt="">
+          <span>语键 VoiceKey</span>
+          <small id="offline" class="vk-boot-pill">准备离线资源</small>
+        </div>
+        <div class="vk-boot-links">
+          <span class="vk-boot-tab is-active">实时发声</span>
+          <a href="#practice" class="vk-boot-tab">打字练习</a>
+          <a href="./text.html" class="vk-boot-tab">常用语 / 文本 ↗</a>
+          <a href="https://vrytfmcat.github.io/ipa-learning-desk/#unicode-sequencer" target="_blank" rel="noopener noreferrer" class="vk-boot-tab">音素机 ↗</a>
+        </div>
+      </header>
+      <div class="vk-boot-stage">
+        <div class="vk-boot-card">
+          <h1>正在加载界面与离线声道引擎…</h1>
+          <div class="vk-boot-track"><div class="vk-boot-bar"></div></div>
+          <p>首次打开需加载约 1.3 MB 离线声道引擎，完成后支持本地秒开与断网发声。</p>
+        </div>
+      </div>
     </div>
-    <a href="./text.html">常用语 / 文本交流页 ↗</a>
-  </nav>
-  <div id="root"></div>
+  </div>
   <script type="module" src="./live.js"></script>
 </body>
 

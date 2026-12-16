@@ -35,40 +35,117 @@ try {
 
   // 1. Primary landing opens mandatory scheme selection & modifier guide modal
   await page.goto(url);
-  await page.getByText('离线可用', { exact: true }).waitFor();
   await page.locator('.xh-setup-backdrop').waitFor();
   assert.equal(await page.isDisabled('.xh-setup-confirm'), true);
+  await page.locator('.xh-setup-mod-item[data-mod="tone1"]').waitFor();
 
   // Typing before selecting a scheme should be blocked
   await page.keyboard.type('ni', { delay: 40 });
   assert.equal(await page.locator('.xh-chip-py').count(), 0);
 
-  // Select 小鹤双拼 and start (which activates audio and defaults to 并击调)
+  // Select 小鹤双拼 and start (activates audio and defaults to 预测调 + 双手主区 Space/ShiftLeft/Semicolon/Quote)
   await page.locator('.xh-setup-scheme-card', { hasText: '小鹤双拼' }).click();
   assert.equal(await page.isDisabled('.xh-setup-confirm'), false);
   await page.locator('.xh-setup-confirm').click();
   await page.locator('.xh-setup-backdrop').waitFor({ state: 'hidden' });
   await page.getByText('引擎就绪').waitFor();
+  await page.getByText('离线可用', { exact: true }).waitFor();
   assert.equal(await page.isChecked('.xh-mic-toggle input'), true);
 
-  // 2. Verify 预测调 is active by default, CapsLock & Shift highlight live badges,
-  // typing nihc without modifiers produces predicted tones (ni3, hao3), and Digit2 selects candidate #2
-  await page.locator('.xh-topbar-primary button.is-active', { hasText: '预测调' }).waitFor();
-  await page.locator('.xh-mod-badge[data-mod="caps"]').waitFor();
-  await page.keyboard.down('CapsLock');
-  await page.locator('.xh-mod-badge[data-mod="caps"].is-held').waitFor();
-  await page.keyboard.up('CapsLock');
+  // Verify Phoneme Sequencer external button is present in navbar
+  const ipaLink = page.locator(
+    '.xh-nav-tabs a[href="https://vrytfmcat.github.io/ipa-learning-desk/#unicode-sequencer"]',
+  );
+  await ipaLink.waitFor();
+  assert.equal(await ipaLink.getAttribute('target'), '_blank');
 
-  await page.locator('.xh-mod-badge[data-mod="shift"]').waitFor();
-  await page.keyboard.down('Shift');
-  await page.locator('.xh-mod-badge[data-mod="shift"].is-held').waitFor();
-  await page.keyboard.up('Shift');
+  // 2. Verify new default bindings (Space=1, ShiftLeft=2, Semicolon=3, Quote=4),
+  //    Space hold emits tone 1 WITHOUT inserting comma, and Space tap alone inserts comma
+  await page.locator('.xh-toolbar button.is-active', { hasText: '预测调' }).waitFor();
+  await page.locator('.xh-toolbar button.is-active', { hasText: 'Voder 实时' }).waitFor();
 
+  await page.keyboard.down('Space');
+  await page.locator('.xh-mod-badge[data-tone-key="1"].is-held').waitFor();
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.keyboard.up('Space');
+  await page.locator('.xh-chip-py', { hasText: /^ma1$/ }).waitFor();
+  assert.equal(await page.locator('.xh-pause-dot').count(), 0);
+
+  // Tap Space alone -> inserts comma pause
+  await page.keyboard.press('Space');
+  await page.locator('.xh-pause-dot').waitFor();
+
+  await page.keyboard.down('ShiftLeft');
+  await page.locator('.xh-mod-badge[data-tone-key="2"].is-held').waitFor();
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.keyboard.up('ShiftLeft');
+  await page.locator('.xh-chip-py', { hasText: /^ma2$/ }).waitFor();
+
+  await page.keyboard.down('Semicolon');
+  await page.locator('.xh-mod-badge[data-tone-key="3"].is-held').waitFor();
+  await page.keyboard.type('ni', { delay: 70 });
+  await page.keyboard.up('Semicolon');
+  await page.locator('.xh-chip-py', { hasText: /^ni3$/ }).waitFor();
+
+  await page.keyboard.down('Quote');
+  await page.locator('.xh-mod-badge[data-tone-key="4"].is-held').waitFor();
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.keyboard.up('Quote');
+  await page.locator('.xh-chip-py', { hasText: /^ma4$/ }).waitFor();
+
+  // 2b. Verify Main Keyboard Backspace guard:
+  //     Pressing 'j' (pending) then rapidly pressing Backspace twice cancels 'j' WITHOUT deleting last chip
+  const chipCountBefore = await page.locator('.xh-syllable-chip').count();
+  await page.keyboard.press('j');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.locator('.xh-syllable-chip').count(), chipCountBefore);
+
+  // 2c. Inline ⚙ 声调键位 button next to .xh-mod-legend:
+  //     Verify CapsLock is rejected in custom recorder, 左手控调 (Tab/空格/Shift/Ctrl) works,
+  //     custom key Slash works, and 恢复默认 restores Space/ShiftLeft/Semicolon/Quote
+  await page.locator('.xh-clear-btn').click();
+  assert.equal(await page.locator('.xh-syllable-chip').count(), 0);
+
+  await page.locator('.xh-mod-legend .xh-keybind-inline-btn').click();
+  await page.locator('.xh-keybind-backdrop').waitFor();
+
+  await page.locator('.xh-kb-record-btn[data-tone-bind="2"]').click();
+  await page.keyboard.press('CapsLock');
+  await page.locator('.xh-kb-error').waitFor();
+  await page.keyboard.press('Escape');
+
+  await page.locator('.xh-kb-preset-card', { hasText: '左手控调' }).click();
+  await page.locator('.xh-keybind-card').getByRole('button', { name: '完成' }).click();
+  await page.locator('.xh-keybind-backdrop').waitFor({ state: 'hidden' });
+
+  await page.keyboard.down('Space');
+  await page.locator('.xh-mod-badge[data-tone-key="2"].is-held').waitFor();
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.keyboard.up('Space');
+  await page.locator('.xh-chip-py', { hasText: /^ma2$/ }).waitFor();
+
+  // Record Slash -> 4声, verify, then restore default
+  await page.locator('.xh-clear-btn').click();
+  await page.locator('.xh-mod-legend .xh-keybind-inline-btn').click();
+  await page.locator('.xh-kb-record-btn[data-tone-bind="4"]').click();
+  await page.keyboard.press('Slash');
+  await page.locator('.xh-kb-record-btn[data-tone-bind="4"]', { hasText: '/' }).waitFor();
+  await page.locator('.xh-keybind-card').getByRole('button', { name: '完成' }).click();
+  await page.locator('.xh-mod-badge[data-tone-key="4"] kbd', { hasText: '/' }).waitFor();
+  await page.keyboard.down('Slash');
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.keyboard.up('Slash');
+  await page.locator('.xh-chip-py', { hasText: /^ma4$/ }).waitFor();
+
+  await page.locator('.xh-mod-legend .xh-keybind-inline-btn').click();
+  await page.locator('.xh-keybind-card').getByRole('button', { name: /恢复默认/ }).click();
+  await page.locator('.xh-keybind-card').getByRole('button', { name: '完成' }).click();
+
+  // Test candidate selection + sentence playback
+  await page.locator('.xh-clear-btn').click();
   await page.keyboard.type('nihc', { delay: 110 });
   await page.locator('.xh-word-seg', { hasText: '你好' }).waitFor();
-  await page.locator('.xh-chip-py', { hasText: /^ni3$/ }).waitFor();
-  await page.locator('.xh-chip-py', { hasText: /^hao3$/ }).waitFor();
-
   const cand2Text = (await page.locator('.xh-cand-btn').nth(1).locator('span').innerText()).trim();
   await page.keyboard.press('Digit2');
   await page.locator('.xh-word-seg', { hasText: cand2Text }).waitFor();
@@ -78,39 +155,113 @@ try {
   await page.waitForTimeout(250);
   await page.keyboard.press('Escape');
 
-  // 2b. Verify enlarged red clear button works, and switching to 平调 produces a toneless chip
-  await page.locator('.xh-clear-btn').waitFor();
+  // 2d. Verify switching to 平调 produces a toneless chip
   await page.locator('.xh-clear-btn').click();
   assert.equal(await page.locator('.xh-syllable-chip').count(), 0);
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '平调', exact: true }).click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '平调', exact: true }).click();
   await page.keyboard.type('ni', { delay: 90 });
   await page.locator('.xh-chip-py', { hasText: /^ni$/ }).waitFor();
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '预测调', exact: true }).click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '预测调', exact: true }).click();
 
-  // 3. Switch to 全拼 from row 1 and type "shuohua" -> predicts "说话"
+  // 3. Switch to 全拼 from row 2 toolbar and type "shuohua" -> predicts "说话"
   await page.locator('.xh-clear-btn').click();
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '全拼' }).click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '全拼' }).click();
   await page.keyboard.type('shuohua', { delay: 60 });
   await page.locator('.xh-word-seg', { hasText: '说话' }).waitFor();
 
-  // 4. Switch to 微软双拼 (27 keys including ';') and type "l;" -> "ling"
-  await page.getByRole('button', { name: '清空' }).click();
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '微软双拼' }).click();
+  // 4. Switch to 微软双拼 (27 keys including ';') and type "l;" -> "ling" (even while ';' is bound to tone 3!)
+  await page.locator('.xh-clear-btn').click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '微软双拼' }).click();
   await page.locator('.xh-key-qwerty', { hasText: ';' }).waitFor();
   await page.keyboard.type('l;', { delay: 90 });
   await page.locator('.xh-chip-py', { hasText: 'ling' }).waitFor();
 
   // 5. Switch to 数字1-5 tone mode, type "ni" + "3" -> tone 3 chip
-  await page.getByRole('button', { name: '清空' }).click();
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '小鹤双拼' }).click();
-  await page.locator('.xh-topbar-primary').getByRole('button', { name: '数字1-5' }).click();
+  await page.locator('.xh-clear-btn').click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '小鹤双拼' }).click();
+  await page.locator('.xh-toolbar').getByRole('button', { name: '数字1-5' }).click();
   await page.keyboard.type('ni3', { delay: 80 });
   await page.locator('.xh-chip-py', { hasText: 'ni3' }).waitFor();
 
-  // 6. Navigate to text.html and test phrase + audio meter
+  // 6. Practice Page (打字练习): test 标调练习 (with default Semicolon=3声), 纯拼音, and 选字练习
+  await page.locator('.xh-toolbar').getByRole('button', { name: '预测调', exact: true }).click();
+  await page.locator('.xh-nav-tabs').getByRole('button', { name: '打字练习' }).click();
+  await page.locator('.xh-practice-stage').waitFor();
+  await page.locator('.xh-prac-tile.is-current', { hasText: '妈' }).waitFor();
+  await page.locator('.xh-mod-legend .xh-keybind-inline-btn').waitFor();
+
+  await page.locator('.xh-prac-paste-btn').click();
+  await page.locator('.xh-prac-paste textarea').fill('你好吗');
+  await page.locator('.xh-prac-apply-btn').click();
+  await page.locator('.xh-prac-tile.is-current', { hasText: '你' }).waitFor();
+  await page.locator('.xh-prac-tile.is-current .xh-prac-py', { hasText: 'nǐ' }).waitFor();
+
+  // 6a. 标调练习: strict tone check + Backspace non-undo (using default Semicolon for 3声)
+  await page.keyboard.type('ni', { delay: 70 });
+  await page.locator('.xh-prac-feedback.is-tone_wrong').waitFor();
+  await page.locator('.xh-prac-tile.is-current', { hasText: '你' }).waitFor();
+
+  await page.keyboard.down('Semicolon');
+  await page.keyboard.type('ni', { delay: 70 });
+  await page.keyboard.up('Semicolon');
+  await page.locator('.xh-prac-tile.is-current', { hasText: '好' }).waitFor();
+
+  await page.keyboard.type('ni', { delay: 70 });
+  await page.locator('.xh-prac-feedback.is-pinyin_wrong').waitFor();
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  await page.locator('.xh-prac-tile.is-current', { hasText: '好' }).waitFor();
+
+  await page.keyboard.down('Semicolon');
+  await page.keyboard.type('hc', { delay: 70 });
+  await page.keyboard.up('Semicolon');
+  await page.locator('.xh-prac-tile.is-current', { hasText: '吗' }).waitFor();
+
+  await page.keyboard.type('ma', { delay: 70 });
+  await page.locator('.xh-prac-complete').waitFor();
+
+  // 6b. 纯拼音 (toneless practice): no tone keys required
+  await page.locator('.xh-prac-mode-seg').getByRole('button', { name: '纯拼音' }).click();
+  await page.locator('.xh-prac-tile.is-current .xh-prac-py.is-toneless', { hasText: /^ni$/ }).waitFor();
+  await page.keyboard.type('nihcma', { delay: 70 });
+  await page.locator('.xh-prac-complete').waitFor();
+
+  // 6c. 选字练习 (candidate selection practice): type pinyin -> press DigitN for matching character
+  await page.locator('.xh-prac-mode-seg').getByRole('button', { name: '选字练习' }).click();
+  await page.locator('.xh-prac-paste-btn').click();
+  await page.locator('.xh-prac-paste textarea').fill('你好');
+  await page.locator('.xh-prac-apply-btn').click();
+  await page.locator('.xh-prac-tile.is-current', { hasText: '你' }).waitFor();
+
+  await page.keyboard.type('ni', { delay: 70 });
+  await page.locator('.xh-prac-cand-bar').waitFor();
+  const niBtnNum = await page
+    .locator('.xh-prac-cand-bar .xh-cand-btn', { hasText: '你' })
+    .locator('.xh-cand-num')
+    .innerText();
+  await page.keyboard.press(`Digit${niBtnNum.trim()}`);
+  await page.locator('.xh-prac-tile.is-current', { hasText: '好' }).waitFor();
+
+  await page.keyboard.type('hc', { delay: 70 });
+  await page.locator('.xh-prac-cand-bar').waitFor();
+  const haoBtnNum = await page
+    .locator('.xh-prac-cand-bar .xh-cand-btn', { hasText: '好' })
+    .locator('.xh-cand-num')
+    .innerText();
+  await page.keyboard.press(`Digit${haoBtnNum.trim()}`);
+  await page.locator('.xh-prac-complete').waitFor();
+
+  // Switch back to 实时发声 tab
+  await page.locator('.xh-nav-tabs').getByRole('button', { name: '实时发声' }).click();
+  await page.locator('.xh-stage').waitFor();
+
+  // 7. Navigate to text.html and test phrase + audio meter + phoneme sequencer link
   await page.click('a[href="./text.html"]');
   await page.waitForURL(`${url}text.html`);
   await page.getByText('已就绪', { exact: true }).waitFor();
+  await page
+    .locator('a[href="https://vrytfmcat.github.io/ipa-learning-desk/#unicode-sequencer"]')
+    .waitFor();
   assert.equal(await page.isChecked('#mic'), true);
   await page.click('[data-mode=full]');
   await page.fill('#draft', 'e4');
@@ -118,7 +269,7 @@ try {
   await page.waitForFunction(() => document.querySelector('meter').value > 0.001);
   await page.keyboard.press('Escape');
 
-  // 7. Offline reload on primary keyboard page shows mandatory scheme modal cleanly
+  // 8. Offline reload on primary keyboard page shows mandatory scheme modal cleanly
   await page.click('a[href="./index.html"]');
   await page.waitForURL(`${url}index.html`);
   await page.context().setOffline(true);

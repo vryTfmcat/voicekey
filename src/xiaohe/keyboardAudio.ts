@@ -3,7 +3,7 @@
  * Supports:
  *  - 4 input schemes: Xiaohe, Ziranma, Microsoft Shuangpin, and incremental Quanpin
  *  - 2 tactile feels: "voder" (live consonant/pressure) vs "typing" (silent pre-shape)
- *  - 3 tone modes: "flat", "modifier" (CapsLock=2, Shift=3, Ctrl=4), and "digit" (1-5)
+ *  - 4 tone modes: "predict", "modifier" (Tab=1, CapsLock=2, Shift=3, Ctrl=4), "flat", and "digit" (1-5)
  *  - Offline Pinyin -> Hanzi sentence prediction & full-sentence Mandarin playback
  */
 import { create } from "zustand";
@@ -24,6 +24,7 @@ import {
   type Syllable,
 } from "../wasm/engine.ts";
 import type { BodyName } from "../worklet/protocol.ts";
+import { mergeAnnotatorLexicon } from "./hanziAnnotator.ts";
 import { LEGAL_SYLLABLES, type InitialKind, type InitialSpec } from "./layout.ts";
 import { resolveMandarinSyllable } from "./mandarinSyllable.ts";
 import { predictor } from "./predictor.ts";
@@ -37,10 +38,40 @@ import {
   type InputSchemeId,
   type ShuangpinSchemeId,
 } from "./schemes.ts";
+import { loadToneBindings, saveToneBindings, type ToneKeyBindings } from "./toneBindings.ts";
 
 export type PlayFeel = "voder" | "typing";
 export type ToneMode = "predict" | "modifier" | "flat" | "digit";
 export type ToneNumber = 1 | 2 | 3 | 4 | 5;
+
+export interface ToneModifiers {
+  forcedTone?: 1 | 2 | 3 | 4;
+  tab?: boolean;
+  caps?: boolean;
+  shift?: boolean;
+  ctrl?: boolean;
+}
+
+export interface CommittedSyllableEvent {
+  pinyin: string;
+  keys: string;
+  explicitTone?: ToneNumber;
+  spokenTone: ToneNumber;
+  toneMode: ToneMode;
+}
+
+const commitListeners = new Set<(ev: CommittedSyllableEvent) => void>();
+
+export function subscribeSyllableCommit(fn: (ev: CommittedSyllableEvent) => void): () => void {
+  commitListeners.add(fn);
+  return () => {
+    commitListeners.delete(fn);
+  };
+}
+
+function emitSyllableCommit(ev: CommittedSyllableEvent): void {
+  for (const fn of commitListeners) fn(ev);
+}
 
 export type EnginePhase =
   | "idle"
@@ -102,6 +133,7 @@ export function midiToHz(midi: number): number {
 const MIN_SYLLABLE_MS = 115;
 const CONTINUANT_GRACE_MS = 130;
 const PENDING_STALE_MS = 3500;
+const BACKSPACE_GUARD_MS = 380;
 const MAX_HISTORY = 64;
 
 interface SoundingNote {
@@ -125,6 +157,7 @@ let invalidFlashTimer: ReturnType<typeof setTimeout> | null = null;
 let releasePhaseTimer: ReturnType<typeof setTimeout> | null = null;
 let sentenceTimer: ReturnType<typeof setTimeout> | null = null;
 let demoRunId = 0;
+let lastPendingCancelAt = 0;
 
 let lexiconPromise: Promise<void> | null = null;
 let lexiconDone = false;
@@ -188,6 +221,7 @@ export function ensureMandarinLexicon(): Promise<void> {
     .then((text) => {
       call("zhLoad", { text });
       predictor.mergeMandarinLexicon(text);
+      mergeAnnotatorLexicon(text);
       lexiconDone = true;
       useXiaoheStore.setState({ lexiconLoaded: true });
     })
@@ -405,6 +439,13 @@ function speakTonedSyllable(
       tone: lockToneInHistory ? tone : undefined,
       spokenTone: tone,
     });
+    emitSyllableCommit({
+      pinyin,
+      keys: keysDisplay,
+      explicitTone: lockToneInHistory ? tone : undefined,
+      spokenTone: tone,
+      toneMode: st.toneMode,
+    });
   }
 }
 
@@ -478,6 +519,13 @@ function launchSustainedSyllable(
 
   if (recordHistory) {
     appendHistory({ pinyin, ipa, keys: keysDisplay, tone });
+    emitSyllableCommit({
+      pinyin,
+      keys: keysDisplay,
+      explicitTone: tone,
+      spokenTone: tone ?? 1,
+      toneMode: st.toneMode,
+    });
   }
 }
 
@@ -498,7 +546,7 @@ function commitSyllableByToneMode(
   keysDisplay: string,
   keyCode: string,
   pending: PendingInitial | null,
-  mods: { caps?: boolean; shift?: boolean; ctrl?: boolean },
+  mods: ToneModifiers,
 ): void {
   const st = useXiaoheStore.getState();
 
@@ -518,13 +566,9 @@ function commitSyllableByToneMode(
   }
 
   if (st.toneMode === "predict" || st.toneMode === "modifier") {
-    const modTone: ToneNumber | undefined = mods.ctrl
-      ? 4
-      : mods.shift
-        ? 3
-        : mods.caps
-          ? 2
-          : undefined;
+    const modTone: ToneNumber | undefined =
+      mods.forcedTone ??
+      (mods.ctrl ? 4 : mods.shift ? 3 : mods.caps ? 2 : mods.tab ? 1 : undefined);
     if (modTone) {
       speakTonedSyllable(pinyin, modTone, `${keysDisplay}${modTone}`, keyCode, pending, true, true);
       return;
@@ -558,6 +602,7 @@ export interface XiaoheState {
   scheme: InputSchemeId;
   mode: PlayFeel;
   toneMode: ToneMode;
+  toneBindings: ToneKeyBindings;
   selectedTone: ToneNumber;
   bodyName: BodyName;
   midi: number;
@@ -582,6 +627,7 @@ export interface XiaoheState {
   setMode: (mode: PlayFeel) => void;
   toggleMode: () => void;
   setToneMode: (toneMode: ToneMode) => void;
+  setToneBindings: (bindings: ToneKeyBindings) => void;
   setSelectedTone: (tone: ToneNumber) => void;
   setBodyName: (name: BodyName) => void;
   setMidi: (midi: number) => void;
@@ -598,6 +644,7 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
   scheme: readPref<InputSchemeId>("chimera.talkkeys.scheme", "xiaohe"),
   mode: "voder",
   toneMode: readPref<ToneMode>("chimera.talkkeys.toneMode.v3", "predict"),
+  toneBindings: loadToneBindings(),
   selectedTone: 1,
   bodyName: "male",
   midi: BODY_DEFAULT_MIDI.male,
@@ -652,6 +699,11 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
     flushAwaitingToneAsDefault();
     writePref("chimera.talkkeys.toneMode.v3", toneMode);
     set({ toneMode, awaitingTone: null });
+  },
+
+  setToneBindings: (toneBindings) => {
+    saveToneBindings(toneBindings);
+    set({ toneBindings });
   },
 
   setSelectedTone: (selectedTone) => {
@@ -835,7 +887,7 @@ function startInitialPreview(
 function handleQuanpinDown(
   letter: string,
   keyCode: string,
-  mods: { caps?: boolean; shift?: boolean; ctrl?: boolean },
+  mods: ToneModifiers,
 ): void {
   const st = useXiaoheStore.getState();
   if (st.awaitingTone) {
@@ -893,7 +945,7 @@ function handleQuanpinDown(
 export async function handleLetterDown(
   letter: string,
   keyCode: string,
-  mods: { caps?: boolean; shift?: boolean; ctrl?: boolean } = {},
+  mods: ToneModifiers = {},
 ): Promise<void> {
   demoRunId++;
   setCodePressed(keyCode, true);
@@ -1043,7 +1095,7 @@ export function handleDigitUp(digit: ToneNumber): void {
 }
 
 export async function handleSpaceDown(
-  mods: { caps?: boolean; shift?: boolean; ctrl?: boolean } = {},
+  mods: ToneModifiers = {},
 ): Promise<void> {
   demoRunId++;
   setCodePressed("Space", true);
@@ -1099,18 +1151,20 @@ export function handleSpaceUp(): void {
   setCodePressed("Space", false);
 }
 
-export function handleBackspaceDown(): void {
+export function handleBackspaceDown(options: { deleteHistory?: boolean } = {}): void {
   demoRunId++;
   setCodePressed("Backspace", true);
   const st = useXiaoheStore.getState();
 
   if (st.awaitingTone) {
+    lastPendingCancelAt = performance.now();
     useXiaoheStore.setState({ awaitingTone: null, activeSyllable: null, phase: "idle" });
     return;
   }
 
   if (st.scheme === "quanpin" && st.quanpinBuffer) {
     const nextBuf = st.quanpinBuffer.slice(0, -1);
+    if (!nextBuf) lastPendingCancelAt = performance.now();
     if (st.pending) releasePendingPreview(st.pending);
     useXiaoheStore.setState({
       quanpinBuffer: nextBuf,
@@ -1125,6 +1179,7 @@ export function handleBackspaceDown(): void {
   }
 
   if (st.pending) {
+    lastPendingCancelAt = performance.now();
     releasePendingPreview(st.pending);
     staleTimer = clearTimer(staleTimer);
     useXiaoheStore.setState({
@@ -1133,6 +1188,9 @@ export function handleBackspaceDown(): void {
     });
     return;
   }
+
+  if (options.deleteHistory === false) return;
+  if (performance.now() - lastPendingCancelAt < BACKSPACE_GUARD_MS) return;
 
   const nextHistory = st.history.slice(0, -1);
   const nextLen = nextHistory.length;
@@ -1368,6 +1426,59 @@ export async function speakPredictedSentence(): Promise<string> {
   }, Math.max(300, plan.end * 1000 + 200));
 
   return pred.text;
+}
+
+export async function speakReferenceText(text: string): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  demoRunId++;
+  await useXiaoheStore.getState().ensureStarted();
+  await ensureMandarinLexicon();
+
+  const st = useXiaoheStore.getState();
+  if (st.pending) releasePendingPreview(st.pending);
+  if (sounding) {
+    engine.release(sounding.tag);
+    engine.release(sounding.tag + 1);
+    sounding = null;
+  }
+  dropLiveExhales();
+  engine.stopSpeech();
+  minHoldTimer = clearTimer(minHoldTimer);
+  graceTimer = clearTimer(graceTimer);
+  staleTimer = clearTimer(staleTimer);
+  releasePhaseTimer = clearTimer(releasePhaseTimer);
+  sentenceTimer = clearTimer(sentenceTimer);
+
+  const body = PRESETS[st.bodyName];
+  engine.setBody(body);
+  engine.setMic(st.micBoost);
+
+  const phrases = mandarinPhrases(clean);
+  if (!phrases.some((p) => p.segments.length)) return;
+
+  const plan = planPhrases(phrases, {
+    body,
+    t0: 0,
+    f0: midiToHz(st.midi),
+    rate: st.rate,
+  });
+  engine.schedule(plan);
+
+  useXiaoheStore.setState({
+    pending: null,
+    awaitingTone: null,
+    quanpinBuffer: "",
+    activeSyllable: null,
+    sentenceSpeaking: true,
+    phase: "sentence_playing",
+  });
+
+  sentenceTimer = setTimeout(() => {
+    useXiaoheStore.setState((s) =>
+      s.sentenceSpeaking ? { sentenceSpeaking: false, phase: "idle" } : s,
+    );
+  }, Math.max(300, plan.end * 1000 + 200));
 }
 
 export async function playDemoPhrase(items: { pinyin: string; keys: string; tone?: ToneNumber }[]): Promise<void> {

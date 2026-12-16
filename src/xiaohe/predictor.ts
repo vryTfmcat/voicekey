@@ -371,6 +371,38 @@ export class PinyinPredictor {
       activeSegmentIndex,
     };
   }
+
+  getCharCandidates(
+    pinyin: string,
+    tone?: number,
+    mustIncludeChar?: string,
+    limit = 9,
+  ): { text: string; tone: number; pinyin: string }[] {
+    const py = pinyin.toLowerCase();
+    const out: { text: string; tone: number; pinyin: string }[] = [];
+    const seen = new Set<string>();
+
+    if (this.chars.has(py)) {
+      for (const entry of this.lookupSpan([{ pinyin: py, tone }])) {
+        if (seen.has(entry.text)) continue;
+        if (Array.from(entry.text).length !== 1) continue;
+        seen.add(entry.text);
+        out.push({ text: entry.text, tone: entry.tones[0] ?? tone ?? 1, pinyin: py });
+        if (out.length >= limit) break;
+      }
+    }
+
+    if (mustIncludeChar && !seen.has(mustIncludeChar)) {
+      const guaranteed = { text: mustIncludeChar, tone: tone ?? 1, pinyin: py };
+      if (out.length < limit) {
+        out.push(guaranteed);
+      } else if (limit > 0) {
+        out[limit - 1] = guaranteed;
+      }
+    }
+
+    return out;
+  }
 }
 
 export const predictor = new PinyinPredictor();
