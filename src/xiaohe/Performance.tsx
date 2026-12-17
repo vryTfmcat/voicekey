@@ -1,15 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { engine } from "../audio/AudioEngine.ts";
+import type { MouthWord } from "../ui/mouthWords.ts";
 import { lyricsToSyllables, type Syllable } from "../wasm/engine.ts";
 import { useXiaoheStore } from "./keyboardAudio.ts";
 import { resolveMandarinSyllable } from "./mandarinSyllable.ts";
 import { codeToSchemeKey, resolveShuangpin, SCHEME_LIST, type ShuangpinSchemeId } from "./schemes.ts";
 import { Singer } from "./singing.ts";
 import { Fader } from "./Studio.tsx";
+import { TractCanvas } from "./TractCanvas.tsx";
 import { midiToHz } from "./voice.ts";
 import { Follow, useLesson } from "./Follow.tsx";
 import { MidiInput } from "./MidiInput.tsx";
 import { BLACK_KEYS as blacks, DEFAULT_LYRICS, keyboardBase, PIANO_KEYS as keys, pitchName, WHITE_KEYS as white } from "./melody.ts";
+
+const TractCanvas3D = lazy(() => import("./TractCanvas3D.tsx").then(m => ({ default: m.TractCanvas3D })));
 
 const positions = [1, 2, 4, 5, 6];
 
@@ -42,20 +46,35 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   const [initial, setInitial] = useState("");
   const [error, setError] = useState("");
   const [sung, setSung] = useState("");
+  const [head3d, setHead3d] = useState(true);
+  const [webglLost, setWebglLost] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
   const [player] = useState(() => new Singer());
   const playing = useRef<{ key: string; syl: Syllable; released: boolean } | null>(null);
+  const wordSeq = useRef(0);
+  const sungWordRef = useRef<MouthWord | null>(null);
+  const demoWordRef = useRef<MouthWord | null>(null);
   const next = useRef(0);
   const last = useRef(-1);
   const display = useRef<HTMLDivElement>(null);
   const preferred = following ? 60 : (octave + 1) * 12;
   const target = following ? lesson.target : undefined;
   const demo = following && lesson.demo !== null;
+  demoWordRef.current = demo && !lesson.resting && lesson.syllables.length
+    ? { key: "demo:" + lesson.shown, text: lesson.syllables[lesson.shown % lesson.syllables.length].text }
+    : null;
   const base = following ? keyboardBase(target ?? note, preferred) : preferred;
   const lit = demo ? (lesson.resting ? null : target) : active;
   const shown = lit ?? target ?? note;
+  const getMouthWord = useCallback(() => demoWordRef.current ?? sungWordRef.current, []);
+  const handleWebGLUnavailable = useCallback(() => {
+    setWebglLost(true);
+    setHead3d(false);
+  }, []);
   const stop = useCallback(() => {
     stopDemo();
     playing.current = null;
+    sungWordRef.current = null;
     player.stop();
     setActive(null);
     setCursor(next.current);
@@ -98,6 +117,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
     const fire = () => {
       if (playing.current !== request || !engine.running) return;
       player.play(key, pitch, syl, legato, extend, velocity);
+      sungWordRef.current = { key: "sing:" + (++wordSeq.current), text: syl.text };
       setActive(pitch);
       setNote(pitch);
       setSung(syl.text);
@@ -134,6 +154,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
     if (playing.current?.key !== key) return;
     if (!engine.running) { playing.current.released = true; return; }
     playing.current = null;
+    sungWordRef.current = null;
     player.release(key);
     setActive(null);
     if (!live && !following) setCursor(next.current);
@@ -209,8 +230,55 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
     setNote(preferred + delta * 12 + (note === preferred + 12 ? 12 : note % 12));
   }
 
+  const show3d = head3d && !webglLost;
+
   return <main className="vk-page vk-play" data-follow={following}>
-    <section className="vk-panel vk-score">
+    <section className="vk-panel vk-head">
+      <div className="vk-title">
+        <h2>声道人头</h2>
+        <div className="vk-row">
+          <button
+            aria-pressed={show3d}
+            disabled={webglLost}
+            onClick={e => { setHead3d(true); e.currentTarget.blur(); }}
+          >3D</button>
+          <button
+            aria-pressed={!show3d}
+            onClick={e => { setHead3d(false); e.currentTarget.blur(); }}
+          >2D</button>
+          {show3d && <button onClick={e => { setResetCount(n => n + 1); e.currentTarget.blur(); }}>复位视角</button>}
+        </div>
+      </div>
+      <a className="vk-model-credit" href="https://github.com/jamesondh/chimera-vocal-synth"
+        target="_blank" rel="noopener noreferrer"
+        aria-label="CHIMERA 声道模型与合成引擎，前往 GitHub 项目（新标签页）">
+        <strong>CHIMERA</strong>
+        <span>声道模型与合成引擎</span>
+        <span>GitHub <span aria-hidden="true">↗</span></span>
+      </a>
+      <div className="vk-head-stage" data-mode={show3d ? "3d" : "2d"}>
+        {show3d ? (
+          <Suspense fallback={<TractCanvas getMouthWord={getMouthWord}/>}>
+            <TractCanvas3D
+              getMouthWord={getMouthWord}
+              resetSignal={resetCount}
+              onWebGLUnavailable={handleWebGLUnavailable}
+            />
+          </Suspense>
+        ) : (
+          <TractCanvas getMouthWord={getMouthWord}/>
+        )}
+      </div>
+      <small>
+        {webglLost
+          ? "当前浏览器未开启 WebGL，已自动切换为 2D 实时声道剖面。"
+          : show3d
+            ? "拖动旋转 · 滚轮缩放 · 右键平移 · 双击复位 · 摸头有彩蛋"
+            : "2D 实时声道剖面 · 切换 3D 可自由旋转视角"}
+      </small>
+    </section>
+    <div className="vk-play-main">
+      <section className="vk-panel vk-score">
       <div className="vk-title">
         <div className="vk-row">
           <button aria-pressed={!live && !following} onClick={() => { seek(0); setLive(false); onFollow(false); }}>歌词演奏</button>
@@ -265,5 +333,6 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
       <div className="vk-grid"><Fader name="vibrato"/><Fader name="glide"/></div>
       <small>单声部 · {following ? "按提示弹奏，退格回上一个音，Home 从头练" : live ? "数字 1–8 选音" : "A–K 弹白键，W E T Y U 弹黑键，叠按触发连奏"} · Esc 静音</small>
     </section>
+    </div>
   </main>;
 }

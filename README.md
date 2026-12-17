@@ -10,6 +10,8 @@
 
 ## v0.3 · 歌曲跟练与 MIDI
 
+[旋律演奏](https://vrytfmcat.github.io/voicekey/#play)和[歌曲跟练](https://vrytfmcat.github.io/voicekey/#follow)使用 [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) 的物理声道模型、合成引擎和人头可视化。点击画布上方的 CHIMERA 署名可在新标签页查看上游项目。拖动可旋转 3D 人头，双击可复位。浏览器无法使用 WebGL 时自动切换到 2D 剖面。
+
 打开 [歌曲跟练](https://vrytfmcat.github.io/voicekey/#follow)，先试《晚风》。按上方的字母提示弹 `A S D G D S A A`，语键会唱出「晚风轻轻吹过山谷」。也可以点亮起的琴键，或用 MIDI 键盘从中央 C 开始。另有《小星星》《欢乐颂》《两只老虎》，各配了练习用的中文歌词。
 
 - **按音高跟练**。金色标记下一音，按对才前进，弹错可原地重试。长条提示相对时值，按住可延音。完成后按正确次数占总尝试次数的比例显示正确率，节奏不计分。电脑键盘与屏幕琴键自动切换八度，外接琴请按标注的实际音高。
@@ -110,4 +112,4 @@ Windows ThinkBook 用户可直接将 `release/个人说话键盘-ThinkBook/` 整
 ## 开源协议与致谢
 
 - 本项目基于 **MIT License** 开源（见 [LICENSE](./LICENSE)）。
-- 物理声道发声引擎（WASM + AudioWorklet + 2D 口腔剖面渲染）与底层语音前端复用自开源项目 [**CHIMERA**](https://github.com/jamesondh/chimera-vocal-synth)（MIT License，完整声明与词典/字体许可见 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)）。
+- 物理声道发声引擎（WASM + AudioWorklet）、底层语音前端、2D 剖面与 3D 人头渲染复用自 [**CHIMERA**](https://github.com/jamesondh/chimera-vocal-synth)，3D 视图使用 [Three.js](https://threejs.org/)。详见 [第三方许可与致谢](./THIRD_PARTY_LICENSES.md)。

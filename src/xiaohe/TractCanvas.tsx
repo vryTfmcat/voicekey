@@ -59,11 +59,13 @@ function currentMouthWord(): MouthWord | null {
   return null;
 }
 
-export function TractCanvas() {
+export function TractCanvas({ getMouthWord }: { getMouthWord?: () => MouthWord | null } = {}) {
   const body = useVoice(s => s.body);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const modelRef = useRef<VoiceModel | null>(null);
+  const mouthWordRef = useRef(getMouthWord);
+  mouthWordRef.current = getMouthWord;
 
   useEffect(() => {
     const m = new VoiceModel(body, engine.sampleRate || 48000);
@@ -80,7 +82,7 @@ export function TractCanvas() {
     const wrap = wrapRef.current!;
     const renderer = new AnatomyRenderer();
     const glow = new Glow();
-    const mouthOverlay = mouthWords(currentMouthWord, V.green);
+    const mouthOverlay = mouthWords(() => (mouthWordRef.current ?? currentMouthWord)(), V.green);
 
     let w = 0;
     let h = 0;

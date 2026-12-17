@@ -16,3 +16,7 @@
 4. **Fonts (`public/fonts/`)**
    - **Archivo** (`archivo-latin.woff2`, `archivo-latin-ext.woff2`): SIL Open Font License 1.1 (`public/fonts/OFL.txt`)
    - **AVHershey Simplex** (`AVHersheySimplexLight.otf`, `AVHersheySimplexMedium.otf`): License in `public/fonts/AVHERSHEY-LICENSE.txt`
+
+5. **Three.js**
+   - Upstream: https://threejs.org/
+   - License: MIT License (`dist/credits/THREE-LICENSE.txt` in the built site and offline package)

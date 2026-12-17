@@ -289,6 +289,33 @@ try {
     await page.waitForFunction(() => window.voiceLevel < 0.001);
   }
   await go('旋律演奏');
+  const credit = page.locator('.vk-head').getByRole('link', { name: /CHIMERA 声道模型与合成引擎/ });
+  await credit.waitFor();
+  assert.match(await credit.innerText(), /CHIMERA/);
+  assert.equal(await credit.getAttribute('href'), 'https://github.com/jamesondh/chimera-vocal-synth');
+  assert.equal(await credit.getAttribute('target'), '_blank');
+  assert.match(await credit.getAttribute('rel'), /noopener/);
+  // Wait for the lazy 3D module to settle before testing the canvas. A 2D
+  // canvas is also mounted temporarily as the Suspense fallback.
+  const headCanvas = page.locator('.vk-head-stage canvas.tract-canvas-3d, .vk-head-stage[data-mode="2d"] canvas');
+  await headCanvas.waitFor();
+  const headBox = await headCanvas.boundingBox();
+  assert.ok(headBox && headBox.width > 150 && headBox.height > 150, 'head canvas should have non-trivial size');
+  await page.mouse.move(headBox.x + headBox.width * 0.5, headBox.y + headBox.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(headBox.x + headBox.width * 0.72, headBox.y + headBox.height * 0.42, { steps: 6 });
+  await page.mouse.up();
+  const btn3d = page.locator('.vk-head').getByRole('button', { name: '3D', exact: true });
+  const btn2d = page.locator('.vk-head').getByRole('button', { name: '2D', exact: true });
+  if (!(await btn3d.isDisabled())) {
+    await page.locator('.vk-head').getByRole('button', { name: '复位视角', exact: true }).click();
+    await btn2d.click();
+    await page.locator('.vk-head-stage[data-mode="2d"] canvas').waitFor();
+    assert.ok(await credit.isVisible());
+    await btn3d.click();
+    await page.locator('.vk-head-stage[data-mode="3d"] canvas.tract-canvas-3d').waitFor();
+    assert.ok(await credit.isVisible());
+  }
   const lyrics = page.getByRole('textbox', { name: '歌词' });
   await lyrics.fill('晚风轻轻吹过山谷');
   await lyrics.press('Enter');
@@ -443,6 +470,14 @@ try {
   // Both new pages and WASM are available without a network connection.
   await page.goto(url + 'index.html#play');
   await page.reload();
+  await credit.waitFor();
+  for (const file of ['CHIMERA-LICENSE.txt', 'THREE-LICENSE.txt']) {
+    const notice = await page.evaluate(path => fetch(path).then(r => r.text()), './credits/' + file);
+    assert.match(notice, /Permission is hereby granted/);
+  }
+  await headCanvas.waitFor();
+  const offlineHeadBox = await page.locator('.vk-head-stage canvas').boundingBox();
+  assert.ok(offlineHeadBox && offlineHeadBox.width > 150 && offlineHeadBox.height > 150);
   await page.locator('.vk-piano').waitFor();
   await page.locator('.vk-lyrics button').first().waitFor();
   await page.keyboard.down('a');
@@ -453,6 +488,8 @@ try {
   assert.equal(await page.getByLabel('输出效果').inputValue(), 'clear');
   await page.goto(url + 'index.html#follow');
   await page.reload();
+  await credit.waitFor();
+  await headCanvas.waitFor();
   await page.locator('.vk-scoreline span', { hasText: '晚' }).first().waitFor();
   await page.keyboard.press('a');
   await page.waitForFunction(() => window.voiceLevel > 0.001);

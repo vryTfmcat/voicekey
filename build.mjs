@@ -60,6 +60,7 @@ for (const file of ['mandarin.txt.gz', 'cmudict.txt.gz', 'CMUDICT-LICENSE.txt', 
 mkdirSync(join(dist, 'credits'), { recursive: true });
 cpSync(join(root, 'LICENSE'), join(dist, 'credits', 'LICENSE'));
 cpSync(join(root, 'credits', 'CHIMERA-LICENSE.txt'), join(dist, 'credits', 'CHIMERA-LICENSE.txt'));
+cpSync(join(root, 'node_modules', 'three', 'LICENSE'), join(dist, 'credits', 'THREE-LICENSE.txt'));
 cpSync(join(root, 'public/fonts', 'OFL.txt'), join(dist, 'credits', 'OFL.txt'));
 cpSync(join(root, 'public/fonts', 'AVHERSHEY-LICENSE.txt'), join(dist, 'credits', 'AVHERSHEY-LICENSE.txt'));
 
