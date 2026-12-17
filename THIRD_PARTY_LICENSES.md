@@ -20,3 +20,9 @@
 5. **Three.js**
    - Upstream: https://threejs.org/
    - License: MIT License (`dist/credits/THREE-LICENSE.txt` in the built site and offline package)
+
+6. **WanaKana**
+   - Upstream: https://github.com/WaniKani/WanaKana
+   - MIT License, Copyright (c) 2013 WaniKani Community Github. Full notice in `dist/credits/WANAKANA-LICENSE.txt`.
+
+VoiceKey reuses CHIMERA's bundled language front ends, its English and Japanese practice scores, and the traditional Korean melody and note alignment from [CHIMERA PR #243](https://github.com/jamesondh/chimera-vocal-synth/pull/243). The source snapshot for the shared engine is the local CHIMERA `unified-local` branch at `7ff38b2` (including upstream `bd269c5`). No sibling checkout is required to build VoiceKey.

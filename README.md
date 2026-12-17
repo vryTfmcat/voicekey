@@ -8,6 +8,14 @@
 
 ---
 
+## v0.4 · 多语言声道演唱
+
+在[歌词演奏](https://vrytfmcat.github.io/voicekey/#play)选择普通话、英语、韩语或日语。输入歌词后按 Enter，在同一副 CHIMERA 声道上用琴键、触摸或 MIDI 演唱。音节下方显示发音，嘴前同步显示当前歌词。各语言保留不同草稿，中文实时说话的键位和词频保持独立。
+
+- 英语按需读取本机 CMUdict，韩语输入韩文，日语可用假名或罗马音（如 `arigatou`）。日文汉字请先写成假名。
+- [歌曲跟练](https://vrytfmcat.github.io/voicekey/#follow)增加英文《Twinkle, twinkle》、韩文《아리랑》和日文《さくら さくら》。点击「配歌词」可为每条音轨分别切换语种，空白时使用该语言的「啦」音。长音可叠按下一键滑过去。
+- 英日韩功能用于演奏、示范和跟练。现有四种中文键盘方案照常使用。
+
 ## v0.3 · 歌曲跟练与 MIDI
 
 [旋律演奏](https://vrytfmcat.github.io/voicekey/#play)和[歌曲跟练](https://vrytfmcat.github.io/voicekey/#follow)使用 [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) 的物理声道模型、合成引擎和人头可视化。点击画布上方的 CHIMERA 署名可在新标签页查看上游项目。拖动可旋转 3D 人头，双击可复位。浏览器无法使用 WebGL 时自动切换到 2D 剖面。

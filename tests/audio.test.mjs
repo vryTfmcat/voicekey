@@ -187,3 +187,27 @@ test("demo renders two pitches with a rest at the requested speed, then goes qui
     delete globalThis.requestAnimationFrame;
   }
 });
+
+test("English dictionary, Hangul and kana drive the same physical singer and align with scores", async () => {
+  const { gunzipSync } = await import("node:zlib");
+  const { EnglishG2P } = await import("../src/wasm/engine.ts");
+  const dict = new EnglishG2P();
+  dict.setDictionaryText(gunzipSync(readFileSync(new URL("../public/data/cmudict.txt.gz", import.meta.url))).toString());
+  const { parseVocals, librarySongs } = await import("../src/xiaohe/vocals.ts");
+  const roman = parseVocals("arigatou", "ja").syllables;
+  assert.deepEqual(roman.map(s => s.text), [..."ありがとう"]);
+  assert.equal(roman.at(-1).melisma, true);
+  assert.equal(parseVocals("桜", "ja").syllables.length, 0);
+  assert.equal(parseVocals("먹어", "ko").syllables[1].onset[0].ipa, "g");
+  assert.deepEqual(parseVocals("Hello", "en").syllables.map(s => s.text), ["Hel", "lo"]);
+  for (const score of librarySongs.filter(s => s.language)) {
+    const line = parseVocals(score.lyrics, score.language).syllables;
+    assert.equal(line.length, score.notes.length, score.title);
+    const singer = new Singer();
+    singer.play("A", 60, line[0], false, false);
+    assert.ok(render(510) > 0.01, score.title);
+    assert.ok(Math.abs(frames.at(-1).f0 - midiToHz(60)) < 16);
+    singer.stop();
+    render(330);
+  }
+});

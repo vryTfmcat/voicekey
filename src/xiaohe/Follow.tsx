@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { engine } from "../audio/AudioEngine.ts";
-import { lyricsToSyllables } from "../wasm/engine.ts";
+import { LanguageSelect } from "./LanguageSelect.tsx";
+import { guidance, languages, librarySongs, useVocals, type SingingLanguage } from "./vocals.ts";
 import { useXiaoheStore } from "./keyboardAudio.ts";
-import { hint, parseNumbers, pitchName, SONGS, type Melody } from "./melody.ts";
+import { hint, parseNumbers, pitchName, type Melody } from "./melody.ts";
 import { MAX_MIDI_BYTES, readMidi } from "./midiFile.ts";
 import { previewSong } from "./songPreview.ts";
 
@@ -10,12 +11,19 @@ interface Progress { index: number; hits: number; errors: number; wrong?: number
 const start: Progress = { index: 0, hits: 0, errors: 0 };
 
 export function useLesson(ready: boolean) {
-  const [library, setLibrary] = useState(SONGS);
+  const [library, setLibrary] = useState<Melody[]>(librarySongs);
+  const [edits, setEdits] = useState<Record<number, Partial<Record<SingingLanguage, string>>>>({});
   const [track, setTrack] = useState(0);
   const song = library[track];
-  const lyrics = song.lyrics;
+  const language = song.language ?? "zh";
+  const lyrics = edits[track]?.[language] ?? song.lyrics;
+  function setLanguage(value: SingingLanguage) {
+    setLibrary(items => items.map((s, i) => i === track
+      ? { ...s, language: value, lyrics: (librarySongs[i]?.language ?? "zh") === value ? librarySongs[i]?.lyrics ?? "" : "" }
+      : s));
+  }
   function setLyrics(value: string) {
-    setLibrary(items => items.map((s, i) => i === track ? { ...s, lyrics: value } : s));
+    setEdits(items => ({ ...items, [track]: { ...items[track], [language]: value } }));
   }
   const [speed, setSpeed] = useState(1);
   const [progress, setProgress] = useState(start);
@@ -25,11 +33,7 @@ export function useLesson(ready: boolean) {
   const [resting, setResting] = useState(false);
   const cancel = useRef<(() => void) | null>(null);
   const generation = useRef(0);
-  const syllables = useMemo(() => {
-    if (!ready) return [];
-    const line = lyricsToSyllables(lyrics.trim() || "啦", "zh");
-    return line.length ? line : lyricsToSyllables("啦", "zh");
-  }, [lyrics, ready]);
+  const { syllables, message } = useVocals(lyrics, language, ready, true);
   const stopDemo = useCallback(() => {
     generation.current++;
     cancel.current?.();
@@ -69,8 +73,9 @@ export function useLesson(ready: boolean) {
     seek(0);
   }
   function load(parts: Melody[]) {
-    setLibrary([...library.slice(0, SONGS.length), ...parts]);
-    choose(SONGS.length);
+    setEdits(items => Object.fromEntries(Object.entries(items).filter(([i]) => Number(i) < librarySongs.length)));
+    setLibrary([...library.slice(0, librarySongs.length), ...parts]);
+    choose(librarySongs.length);
   }
   function hit(midi: number) {
     const { index, hits, errors } = liveProgress.current;
@@ -82,7 +87,7 @@ export function useLesson(ready: boolean) {
   }
 
   const shown = demo ?? progress.index;
-  return { song, library, track, load, lyrics, setLyrics, speed, setSpeed, progress, demo, resting, stopDemo, listen,
+  return { song, library, track, load, language, setLanguage, message, lyrics, setLyrics, speed, setSpeed, progress, demo, resting, stopDemo, listen,
     seek, choose, hit, syllables, shown, target: song.notes[shown]?.midi };
 }
 
@@ -175,12 +180,14 @@ export function Follow({ lesson, stop, base }: { lesson: Lesson; stop: () => voi
       stop(); lesson.load(parts); setImporting(false); setEditing(true);
     }}/>}
     {editing && <div className="vk-row">
-      <input aria-label="跟练歌词" placeholder="输入汉字或带调拼音，留空唱「啦」" maxLength={2000}
+      <LanguageSelect language={lesson.language} change={language => { stop(); lesson.setLanguage(language); }}/>
+      <input aria-label="跟练歌词" placeholder={guidance[lesson.language]} maxLength={2000}
         value={lesson.lyrics} onFocus={stop} onChange={e => lesson.setLyrics(e.target.value)}
         onKeyDown={e => { if (e.code === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur(); }} />
-      <small>{lesson.lyrics.trim() ? syllables.length + " 个音节，按顺序循环" : "默认唱「啦」"}</small>
+      <small>{lesson.lyrics.trim() ? syllables.length + " 个音节，按顺序循环" : languages[lesson.language] + " · 默认唱啦"}</small>
       <button onClick={() => setEditing(false)}>完成配词</button>
     </div>}
+    {lesson.message && <small role="status">{lesson.message}</small>}
     <div className="vk-lesson-head">
       <div className="vk-row" role="status">
         {demo !== null ? <strong>{lesson.resting ? "休止" : "示范中"} · {demo + 1} / {total}</strong> :

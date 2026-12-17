@@ -1,7 +1,7 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { engine } from "../audio/AudioEngine.ts";
 import type { MouthWord } from "../ui/mouthWords.ts";
-import { lyricsToSyllables, type Syllable } from "../wasm/engine.ts";
+import type { Syllable } from "../wasm/engine.ts";
 import { useXiaoheStore } from "./keyboardAudio.ts";
 import { resolveMandarinSyllable } from "./mandarinSyllable.ts";
 import { codeToSchemeKey, resolveShuangpin, SCHEME_LIST, type ShuangpinSchemeId } from "./schemes.ts";
@@ -9,12 +9,15 @@ import { Singer } from "./singing.ts";
 import { Fader } from "./Studio.tsx";
 import { TractCanvas } from "./TractCanvas.tsx";
 import { midiToHz } from "./voice.ts";
+import { examples, guidance, phones, useVocals, type SingingLanguage } from "./vocals.ts";
+import { LanguageSelect } from "./LanguageSelect.tsx";
 import { Follow, useLesson } from "./Follow.tsx";
 import { MidiInput } from "./MidiInput.tsx";
 import { BLACK_KEYS as blacks, DEFAULT_LYRICS, keyboardBase, PIANO_KEYS as keys, pitchName, WHITE_KEYS as white } from "./melody.ts";
 
 const TractCanvas3D = lazy(() => import("./TractCanvas3D.tsx").then(m => ({ default: m.TractCanvas3D })));
 
+const storageKey = (lang: SingingLanguage) => lang === "zh" ? "voicekey.lyrics" : "voicekey.lyrics." + lang;
 const positions = [1, 2, 4, 5, 6];
 
 interface Props {
@@ -32,11 +35,17 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   const live = !following && isLive;
   const lesson = useLesson(ready);
   const { stopDemo } = lesson;
-  const [lyrics, setLyrics] = useState(() => {
-    try { return sessionStorage.getItem("voicekey.lyrics") ?? (sentence || DEFAULT_LYRICS); }
-    catch { return sentence || DEFAULT_LYRICS; }
+  const [language, setLanguage] = useState<SingingLanguage>("zh");
+  const [drafts, setDrafts] = useState(() => {
+    const saved = { ...examples, zh: sentence || DEFAULT_LYRICS };
+    for (const code of Object.keys(saved) as SingingLanguage[]) {
+      try { saved[code] = sessionStorage.getItem(storageKey(code)) ?? saved[code]; }
+      catch { /* private browsing */ }
+    }
+    return saved;
   });
-  const syllables = useMemo(() => ready ? lyricsToSyllables(lyrics.trim(), "zh") : [], [lyrics, ready]);
+  const lyrics = drafts[language];
+  const { syllables, message } = useVocals(lyrics, language, ready);
   const [cursor, setCursor] = useState(0);
   const [active, setActive] = useState<number | null>(null);
   const [note, setNote] = useState(60);
@@ -116,7 +125,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
     playing.current = request;
     const fire = () => {
       if (playing.current !== request || !engine.running) return;
-      player.play(key, pitch, syl, legato, extend, velocity);
+      player.play(key, pitch, syl, legato, extend || !!syl.melisma, velocity);
       sungWordRef.current = { key: "sing:" + (++wordSeq.current), text: syl.text };
       setActive(pitch);
       setNote(pitch);
@@ -295,11 +304,12 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
           }}>{SCHEME_LIST.filter(s => s.id !== "quanpin").map(s => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
           <small>数字 1–8 或琴键选音高，输入双拼，按住韵母延长，期间可换音高。</small>
         </div> : <div className="vk-row">
-          <input aria-label="歌词" placeholder="输入中文歌词或带调拼音" maxLength={240} value={lyrics}
+          <LanguageSelect language={language} change={lang => { seek(0); setLanguage(lang); }}/>
+          <input aria-label="歌词" placeholder={guidance[language]} maxLength={240} value={lyrics}
             onFocus={stop} onChange={e => {
               seek(0);
-              setLyrics(e.target.value);
-              try { sessionStorage.setItem("voicekey.lyrics", e.target.value); } catch { /* private browsing */ }
+              setDrafts({ ...drafts, [language]: e.target.value });
+              try { sessionStorage.setItem(storageKey(language), e.target.value); } catch { /* private browsing */ }
             }} onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur(); }}/>
           <button onClick={e => { seek(0); e.currentTarget.blur(); }}>从头开始</button>
         </div>}
@@ -307,10 +317,11 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
           {live ? <strong>{error || (initial ? initial.toUpperCase() + " · 等待韵母" : sung || "等待双拼")}</strong> :
             syllables.length ? syllables.map((s, i) =>
               <button key={i} aria-current={cursor === i} aria-pressed={cursor === i && active !== null}
-                onClick={e => { seek(i); e.currentTarget.blur(); }}>{s.text}</button>) :
-              <small>{ready ? "请输入可识别的歌词" : "正在加载本地词典"}</small>}
+                onClick={e => { seek(i); e.currentTarget.blur(); }}>{s.text}
+                  {language !== "zh" && <span className="vk-phones">{phones(s)}</span>}</button>) :
+              <small role="status">{message}</small>}
         </div>
-        <small>{live ? "示例  NI → 你，MA → 妈。退格取消声母。" : "编辑后按 Enter，按琴键逐字唱。按住 Shift 换音不换字，点击歌词定位，唱完自动循环。"}</small>
+        <small>{live ? "示例  NI → 你，MA → 妈。退格取消声母。" : message || guidance[language] + " · Enter 确认，点击歌词定位，Shift 换音不换字，唱完循环。"}</small>
       </>}
     </section>
     <section className="vk-panel vk-instrument">

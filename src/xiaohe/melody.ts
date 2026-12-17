@@ -1,3 +1,5 @@
+import type { SingingLanguage } from "./vocals.ts";
+
 /** Score times are in seconds, before applying the player's speed multiplier. */
 export interface MelodyNote {
   midi: number;
@@ -9,6 +11,7 @@ export interface Melody {
   title: string;
   notes: MelodyNote[];
   lyrics: string;
+  language?: SingingLanguage;
   bpm: number;
 }
 

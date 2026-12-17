@@ -60,6 +60,7 @@ for (const file of ['mandarin.txt.gz', 'cmudict.txt.gz', 'CMUDICT-LICENSE.txt', 
 mkdirSync(join(dist, 'credits'), { recursive: true });
 cpSync(join(root, 'LICENSE'), join(dist, 'credits', 'LICENSE'));
 cpSync(join(root, 'credits', 'CHIMERA-LICENSE.txt'), join(dist, 'credits', 'CHIMERA-LICENSE.txt'));
+cpSync(join(root, 'node_modules', 'wanakana', 'LICENSE'), join(dist, 'credits', 'WANAKANA-LICENSE.txt'));
 cpSync(join(root, 'node_modules', 'three', 'LICENSE'), join(dist, 'credits', 'THREE-LICENSE.txt'));
 cpSync(join(root, 'public/fonts', 'OFL.txt'), join(dist, 'credits', 'OFL.txt'));
 cpSync(join(root, 'public/fonts', 'AVHERSHEY-LICENSE.txt'), join(dist, 'credits', 'AVHERSHEY-LICENSE.txt'));
@@ -115,6 +116,7 @@ if (process.argv.includes('--pack')) {
     '- `Esc`：立即静音',
     '- 连打时建议开启「智能连读」，可在「声音工作台」调整语速、气声和外放效果',
     '- 「旋律演奏」输入歌词后按 Enter，A S D F G H J K 弹白键，W E T Y U 弹黑键，Shift 换音不换字',
+    '- 「歌词演奏」和「歌曲跟练 → 配歌词」可选普通话、英语、韩语、日语，日语支持假名与罗马音',
     '- 「实时双拼」用数字 1–8 选音，按住韵母持续歌唱',
     '- 「歌曲跟练」选《晚风》，按 A S D G D S A A 逐字唱。点击音符可从该处重练，Home 从头练',
     '- 「导入旋律」可读本机 MIDI 文件或 C 调数字简谱，配词后可跟练或听示范。离开演奏页后清除',

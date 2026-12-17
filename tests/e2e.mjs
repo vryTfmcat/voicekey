@@ -333,6 +333,22 @@ try {
   assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '风');
   await page.keyboard.up('f');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
+  const language = page.getByLabel('演唱语言');
+  for (const [code, first] of [['en', 'Hel'], ['ko', '안'], ['ja', 'あ']]) {
+    await language.selectOption(code);
+    await page.locator('.vk-lyrics button', { hasText: first }).first().waitFor();
+    await page.keyboard.down('a');
+    await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 262) < 14);
+    await page.keyboard.up('a');
+    await page.waitForFunction(() => window.voiceLevel < 0.001);
+  }
+  await lyrics.fill('桜');
+  await page.getByText(/请将汉字换为假名/).first().waitFor();
+  await lyrics.fill('sakura');
+  await lyrics.press('Enter');
+  assert.equal(await page.locator('.vk-lyrics button').count(), 3);
+  await language.selectOption('zh');
+  assert.equal(await lyrics.inputValue(), '晚风轻轻吹过山谷');
   await page.getByRole('button', { name: '实时双拼' }).click();
   await page.keyboard.press('Digit3');
   await page.keyboard.press('n');
@@ -364,6 +380,18 @@ try {
   await page.getByText('跟练完成 · 正确率 89%').waitFor();
   await clickTool('再练一次');
   assert.equal(await position(), 0);
+  for (const [label, first, length] of [['Twinkle, twinkle · 英语', 'Twin', 14], ['아리랑 · 韩语', '아', 43], ['さくら さくら · 日语', 'さ', 50]]) {
+    await song.selectOption({ label });
+    await page.locator('.vk-scoreline [aria-current=true] span', { hasText: first }).waitFor();
+    assert.equal(await progress.getAttribute('max'), String(length));
+  }
+  await clickTool('配歌词');
+  await language.selectOption('ko');
+  await page.getByLabel('跟练歌词').fill('노래');
+  await language.selectOption('ja');
+  assert.match(await page.getByLabel('跟练歌词').inputValue(), /さくら/);
+  await language.selectOption('ko');
+  assert.equal(await page.getByLabel('跟练歌词').inputValue(), '노래');
   await song.selectOption({ label: '小星星' });
   assert.equal(await progress.getAttribute('max'), '42');
   await page.getByLabel('示范速度').selectOption('1.25');
@@ -498,6 +526,12 @@ try {
   await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 294) < 12);
   await go('声音工作台');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
+  await go('旋律演奏');
+  await language.selectOption('en');
+  await page.locator('.vk-lyrics button', { hasText: 'Hel' }).first().waitFor();
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => window.voiceLevel > 0.001);
+  await page.keyboard.up('d');
   assert.deepEqual(errors, []);
   console.log('E2E OK');
 } finally {

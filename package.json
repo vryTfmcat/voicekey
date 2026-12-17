@@ -1,6 +1,6 @@
 {
   "name": "voicekey",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "语键 VoiceKey — 基于双拼/全拼与物理声道合成的离线中文发声键盘",
   "license": "MIT",
@@ -17,6 +17,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "^0.186.1",
+    "wanakana": "5.3.1",
     "zustand": "5.0.16"
   },
   "devDependencies": {
