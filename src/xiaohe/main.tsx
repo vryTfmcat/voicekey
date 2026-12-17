@@ -15,7 +15,8 @@ import {
 import { SetupModal } from "./SetupModal.tsx";
 import type { InputSchemeId } from "./schemes.ts";
 import { loadToneBindings } from "./toneBindings.ts";
-import type { XiaoheAppProps, Page } from "./XiaoheApp.tsx";
+import { isInstrument, pageFromHash, type Page } from "./pages.ts";
+import type { XiaoheAppProps } from "./XiaoheApp.tsx";
 
 const VALID_SCHEMES = new Set<InputSchemeId>(["xiaohe", "ziranma", "ms", "quanpin"]);
 
@@ -32,13 +33,6 @@ function readSavedScheme(): InputSchemeId {
   return "xiaohe";
 }
 
-function readInitialTab(): Page {
-  if (window.location.hash === "#follow") return "follow";
-  if (window.location.hash === "#play") return "play";
-  if (window.location.hash === "#studio") return "studio";
-  return window.location.hash === "#practice" ? "practice" : "keyboard";
-}
-
 function BootCoordinator() {
   const [progress, setProgress] = useState<ChimeraLoadProgress>(() => getChimeraProgress());
   const [AppComp, setAppComp] = useState<ComponentType<XiaoheAppProps> | null>(null);
@@ -46,7 +40,7 @@ function BootCoordinator() {
   const [toneBindings] = useState(() => loadToneBindings());
   const [pickedScheme, setPickedScheme] = useState<InputSchemeId | null>(null);
   const [pendingAutoEnter, setPendingAutoEnter] = useState(false);
-  const [activeTab, setActiveTab] = useState<Page>(() => readInitialTab());
+  const [activeTab, setActiveTab] = useState<Page>(pageFromHash);
   const [offlineText, setOfflineText] = useState<string>(
     () => window.__voicekeyOfflineStatus ?? "准备离线资源",
   );
@@ -122,7 +116,7 @@ function BootCoordinator() {
               打字练习
             </button>
             {(["play", "studio"] as const).map(page => (
-              <button key={page} className={activeTab === page || (activeTab === "follow" && page === "play") ? "is-active" : ""}
+              <button key={page} className={activeTab === page || (isInstrument(activeTab) && page === "play") ? "is-active" : ""}
                 onClick={() => { setActiveTab(page); window.location.hash = page; }}>
                 {page === "play" ? "旋律演奏" : "声音工作台"}
               </button>

@@ -309,3 +309,89 @@
 .vk-phones { display: block; font: 14px/1.4 system-ui, sans-serif; color: var(--muted); }
 .vk-lyrics [aria-current=true] .vk-phones { color: inherit; }
 .vk-lyrics button:has(.vk-phones) { font-size: clamp(19px, 2vw, 30px); white-space: nowrap; padding: 4px 10px; }
+
+/* VoiceKey's two model instruments share the same keyboard and acoustic display. */
+@media (min-width: 901px) {
+  .vk-play:is([data-mode=creature],[data-mode=beatbox]) {
+    grid-template-columns: minmax(325px, 42%) minmax(0, 1fr);
+  }
+}
+.vk-score > .vk-title .vk-row { gap: 5px; }
+.vk-score > .vk-title button { padding: 8px 11px; }
+.vk-telemetry {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font: 14px "Archivo", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #b7d8f1;
+}
+.vk-telemetry strong { color: var(--green); }
+.vk-telemetry meter { min-width: 55px; width: 65px; flex: 1; height: 11px; }
+.vk-telemetry meter::-webkit-meter-bar { background: #234057; border: none; }
+.vk-telemetry meter::-webkit-meter-optimum-value { background: var(--green); }
+.vk-animal-stage {
+  min-height: 310px;
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+  border: 1px solid #1c4967;
+  background: black;
+  border-radius: 10px;
+}
+.vk-animal-stage:active { border-color: var(--green); }
+.vk-animal-stage canvas { display: block; position: absolute; width: 100%; height: 100%; inset: 0; }
+.vk-animal-stage span {
+  position: absolute;
+  pointer-events: none;
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: .07em;
+}
+.vk-animal-stage span:first-of-type { top: 10px; left: 12px; }
+.vk-animal-stage span:last-of-type { bottom: 10px; right: 12px; }
+.vk-head .instrument-canvas { width: 100%; height: 114px; background: #000; border-radius: 8px; }
+.vk-model-select, .vk-beats { padding: 10px 0 2px; border-top: 1px solid var(--border); }
+.vk-model-select label { color: var(--muted); font-size: 13px; }
+.vk-model-select select { font-size: 14px; margin-left: 3px; }
+.vk-model-select button, .vk-beats button:last-child { margin-left: auto; }
+.vk-beats select { max-width: 100%; }
+.vk-timeline {
+  display: grid;
+  grid-template-columns: repeat(16,minmax(0,1fr));
+  gap: 3px;
+}
+.vk-timeline button {
+  display: grid;
+  justify-items: center;
+  position: relative;
+  padding: 5px 0 8px;
+  gap: 4px;
+  border-radius: 4px;
+  font: 15px "Archivo", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.vk-timeline span { font-size: 11px; color: var(--muted); }
+.vk-timeline button:nth-child(4n+1) { border-left: 2px solid #65a4d5; }
+.vk-timeline [data-role=kick] { color: #7bf6b2; background: #133431; }
+.vk-timeline [data-role=snare] { color: #ffab94; background: #32232b; }
+.vk-timeline [data-role=bass], .vk-timeline [data-role=perc] { color: #ebbcff; background: #292138; }
+.vk-timeline [data-role=rest] { color: #627f95; background: #08121d; }
+.vk-timeline button[aria-current=true] { background: #473515; border-color: var(--amber); color: var(--amber); }
+.vk-timeline button[aria-current=true] span { color: inherit; }
+.vk-play:is([data-mode=creature],[data-mode=beatbox]) .vk-piano { height: clamp(150px, 23vh, 238px); }
+@media(max-width: 1100px) {
+  .vk-timeline { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .vk-timeline button { display: flex; justify-content: space-evenly; align-items: center; font-size: 13px; }
+  .vk-score > .vk-title button { padding: 7px; }
+}
+@media(max-width: 900px) {
+  .vk-animal-stage { min-height: 245px; }
+  .vk-head .instrument-canvas { height: 90px; }
+  .vk-model-select label { font-size: 12px; }
+  .vk-model-select select { font-size: 13px; }
+}

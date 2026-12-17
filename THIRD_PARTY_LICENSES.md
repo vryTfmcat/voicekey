@@ -26,3 +26,5 @@
    - MIT License, Copyright (c) 2013 WaniKani Community Github. Full notice in `dist/credits/WANAKANA-LICENSE.txt`.
 
 VoiceKey reuses CHIMERA's bundled language front ends, its English and Japanese practice scores, and the traditional Korean melody and note alignment from [CHIMERA PR #243](https://github.com/jamesondh/chimera-vocal-synth/pull/243). The source snapshot for the shared engine is the local CHIMERA `unified-local` branch at `7ff38b2` (including upstream `bd269c5`). No sibling checkout is required to build VoiceKey.
+
+The interactive creature cross-sections, pressure lanes and phosphor display adapt [CHIMERA's CreatureView, CreatureTubes, creatureLive and usePhosphor](https://github.com/jamesondh/chimera-vocal-synth/tree/bd269c5d13e9dd04c099eec5fff769ccc5f52c43/src/ui). Pitch-range transposition, the held-key return, bass articulation and worklet sequencing follow its `store.ts` and `BeatboxPanel.tsx`. These parts use the CHIMERA license above. Labels, direct pitch/pressure gestures and the shared VoiceKey performance controls are integrated locally.

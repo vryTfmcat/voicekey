@@ -12,6 +12,9 @@ import { midiToHz } from "./voice.ts";
 import { examples, guidance, phones, useVocals, type SingingLanguage } from "./vocals.ts";
 import { LanguageSelect } from "./LanguageSelect.tsx";
 import { Follow, useLesson } from "./Follow.tsx";
+import { beatKeys, useTractInstrument } from "./tractInstrument.ts";
+import { AnimalStage, AnimalControls, BeatControls, HumControls, SpeciesSelect } from "./Airways.tsx";
+import type { InstrumentMode } from "./pages.ts";
 import { MidiInput } from "./MidiInput.tsx";
 import { BLACK_KEYS as blacks, DEFAULT_LYRICS, keyboardBase, PIANO_KEYS as keys, pitchName, WHITE_KEYS as white } from "./melody.ts";
 
@@ -23,16 +26,19 @@ const positions = [1, 2, 4, 5, 6];
 interface Props {
   stopRef: RefObject<(() => void) | null>;
   sentence: string;
-  following: boolean;
-  onFollow: (on: boolean) => void;
+  mode: InstrumentMode;
+  onMode: (mode: InstrumentMode) => void;
 }
 
-export function Performance({ stopRef, sentence, following, onFollow }: Props) {
+export function Performance({ stopRef, sentence, mode, onMode }: Props) {
+  const following = mode === "follow";
+  const model = useTractInstrument(mode);
+  const { effect, creature, stop: stopModel } = model;
   const ready = useXiaoheStore(s => s.lexiconLoaded);
   const mainScheme = useXiaoheStore(s => s.scheme);
   const [scheme, setScheme] = useState<ShuangpinSchemeId>(mainScheme === "quanpin" ? "xiaohe" : mainScheme);
   const [isLive, setLive] = useState(false);
-  const live = !following && isLive;
+  const live = mode === "play" && isLive;
   const lesson = useLesson(ready);
   const { stopDemo } = lesson;
   const [language, setLanguage] = useState<SingingLanguage>("zh");
@@ -66,15 +72,17 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   const next = useRef(0);
   const last = useRef(-1);
   const display = useRef<HTMLDivElement>(null);
-  const preferred = following ? 60 : (octave + 1) * 12;
+  const [register, setRegister] = useState(3);
+  const range = mode === "beatbox" ? register : octave;
+  const preferred = following || creature ? 60 : (range + 1) * 12;
   const target = following ? lesson.target : undefined;
   const demo = following && lesson.demo !== null;
   demoWordRef.current = demo && !lesson.resting && lesson.syllables.length
     ? { key: "demo:" + lesson.shown, text: lesson.syllables[lesson.shown % lesson.syllables.length].text }
     : null;
   const base = following ? keyboardBase(target ?? note, preferred) : preferred;
-  const lit = demo ? (lesson.resting ? null : target) : active;
-  const shown = lit ?? target ?? note;
+  const lit = effect ? model.active : demo ? (lesson.resting ? null : target) : active;
+  const shown = lit ?? target ?? (effect ? preferred : note);
   const getMouthWord = useCallback(() => demoWordRef.current ?? sungWordRef.current, []);
   const handleWebGLUnavailable = useCallback(() => {
     setWebglLost(true);
@@ -82,6 +90,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   }, []);
   const stop = useCallback(() => {
     stopDemo();
+    stopModel();
     playing.current = null;
     sungWordRef.current = null;
     player.stop();
@@ -90,7 +99,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
     setInitial("");
     setSung("");
     setError("");
-  }, [player, stopDemo]);
+  }, [player, stopDemo, stopModel]);
 
   useEffect(() => {
     stopRef.current = stop;
@@ -138,6 +147,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   }
 
   function down(key: string, pitch: number, shift: boolean, velocity = 96) {
+    if (effect) { model.down(key, pitch, velocity); return; }
     if (following) {
       if (demo) stop();
       const syl = lesson.hit(pitch);
@@ -160,6 +170,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
   }
 
   function up(key: string) {
+    if (effect) { model.up(key); return; }
     if (playing.current?.key !== key) return;
     if (!engine.running) { playing.current.released = true; return; }
     playing.current = null;
@@ -178,9 +189,17 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
       }
       if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
         (e.target as HTMLElement)?.matches?.("input:not([type=range]),textarea,select,[contenteditable]")) return;
+      if (mode === "beatbox" && (/^Digit[0-9]$/.test(e.code) || e.code === "Space")) {
+        e.preventDefault();
+        if (e.repeat) return;
+        if (e.code === "Space") model.toggle();
+        else model.strike(beatKeys.indexOf(e.code.slice(5)));
+        return;
+      }
       const pitch = /^Digit[1-8]$/.test(e.code) ? white[Number(e.code.slice(5)) - 1]
         : !live && /^Key[A-Z]$/.test(e.code) ? keys.indexOf(e.code.slice(3)) : -1;
       const letter = live && codeToSchemeKey(e.code, scheme);
+      if (effect && pitch < 0) return;
       if (pitch < 0 && !letter && !["Home", "Backspace"].includes(e.code)) return;
       e.preventDefault();
       if (e.repeat) return;
@@ -235,17 +254,19 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
 
   function shiftOctave(delta: number) {
     stop();
+    if (mode === "beatbox") { setRegister(register + delta); return; }
     setOctave(octave + delta);
     setNote(preferred + delta * 12 + (note === preferred + 12 ? 12 : note % 12));
   }
 
   const show3d = head3d && !webglLost;
+  const mouth = mode === "beatbox" ? model.mouth : getMouthWord;
 
-  return <main className="vk-page vk-play" data-follow={following}>
+  return <main className="vk-page vk-play" data-follow={following} data-mode={mode}>
     <section className="vk-panel vk-head">
       <div className="vk-title">
-        <h2>声道人头</h2>
-        <div className="vk-row">
+        {creature ? <div className="vk-row"><h2>动物声道</h2><SpeciesSelect model={model}/></div> : <h2>声道人头</h2>}
+        {creature ? <small lang="la">{model.def.latin}</small> : <div className="vk-row">
           <button
             aria-pressed={show3d}
             disabled={webglLost}
@@ -256,7 +277,7 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
             onClick={e => { setHead3d(false); e.currentTarget.blur(); }}
           >2D</button>
           {show3d && <button onClick={e => { setResetCount(n => n + 1); e.currentTarget.blur(); }}>复位视角</button>}
-        </div>
+        </div>}
       </div>
       <a className="vk-model-credit" href="https://github.com/jamesondh/chimera-vocal-synth"
         target="_blank" rel="noopener noreferrer"
@@ -265,39 +286,45 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
         <span>声道模型与合成引擎</span>
         <span>GitHub <span aria-hidden="true">↗</span></span>
       </a>
-      <div className="vk-head-stage" data-mode={show3d ? "3d" : "2d"}>
-        {show3d ? (
-          <Suspense fallback={<TractCanvas getMouthWord={getMouthWord}/>}>
-            <TractCanvas3D
-              getMouthWord={getMouthWord}
-              resetSignal={resetCount}
-              onWebGLUnavailable={handleWebGLUnavailable}
-            />
-          </Suspense>
-        ) : (
-          <TractCanvas getMouthWord={getMouthWord}/>
-        )}
-      </div>
-      <small>
-        {webglLost
-          ? "当前浏览器未开启 WebGL，已自动切换为 2D 实时声道剖面。"
-          : show3d
-            ? "拖动旋转 · 滚轮缩放 · 右键平移 · 双击复位 · 摸头有彩蛋"
-            : "2D 实时声道剖面 · 切换 3D 可自由旋转视角"}
-      </small>
+      {creature ? <AnimalStage model={model}/> : <>
+        <div className="vk-head-stage" data-mode={show3d ? "3d" : "2d"}>
+          {show3d ? (
+            <Suspense fallback={<TractCanvas getMouthWord={mouth}/>}>
+              <TractCanvas3D
+                getMouthWord={mouth}
+                resetSignal={resetCount}
+                onWebGLUnavailable={handleWebGLUnavailable}
+              />
+            </Suspense>
+          ) : (
+            <TractCanvas getMouthWord={mouth}/>
+          )}
+        </div>
+        <small>
+          {webglLost
+            ? "当前浏览器未开启 WebGL，已自动切换为 2D 实时声道剖面。"
+            : show3d
+              ? "拖动旋转 · 滚轮缩放 · 右键平移 · 双击复位 · 摸头有彩蛋"
+              : "2D 实时声道剖面 · 切换 3D 可自由旋转视角"}
+        </small>
+      </>}
     </section>
     <div className="vk-play-main">
       <section className="vk-panel vk-score">
       <div className="vk-title">
         <div className="vk-row">
-          <button aria-pressed={!live && !following} onClick={() => { seek(0); setLive(false); onFollow(false); }}>歌词演奏</button>
-          <button aria-pressed={live} onClick={() => { seek(0); setLive(true); onFollow(false); }}>实时双拼</button>
-          <button aria-pressed={following} onClick={() => onFollow(true)}>歌曲跟练</button>
+          <button aria-pressed={mode === "play" && !live} onClick={() => { seek(0); setLive(false); onMode("play"); }}>歌词演奏</button>
+          <button aria-pressed={live} onClick={() => { seek(0); setLive(true); onMode("play"); }}>实时双拼</button>
+          <button aria-pressed={following} onClick={() => onMode("follow")}>歌曲跟练</button>
+          <button aria-pressed={mode === "beatbox"} onClick={() => onMode("beatbox")}>口技</button>
+          <button aria-pressed={creature} onClick={() => onMode("creature")}>动物声道</button>
         </div>
-        {!following && <strong>{live ? "按韵母起音" : syllables.length ? (cursor + 1) + " / " + syllables.length : "等待歌词"}</strong>}
+        {mode === "play" && <strong>{live ? "按韵母起音" : syllables.length ? (cursor + 1) + " / " + syllables.length : "等待歌词"}</strong>}
         <MidiInput down={down} up={up} stop={stop}/>
       </div>
-      {following ? <Follow lesson={lesson} stop={stop} base={preferred}/> : <>
+      {creature ? <AnimalControls model={model}/> :
+        mode === "beatbox" ? <BeatControls model={model}/> :
+        following ? <Follow lesson={lesson} stop={stop} base={preferred}/> : <>
         {live ? <div className="vk-row">
           <select aria-label="演奏双拼方案" value={scheme} onChange={e => {
             stop(); setScheme(e.target.value as ShuangpinSchemeId); e.target.blur();
@@ -328,21 +355,23 @@ export function Performance({ stopRef, sentence, following, onFollow }: Props) {
       <div className="vk-title">
         <div className="vk-readout" data-playing={lit != null}>
           <strong>{pitchName(shown)}</strong>
-          <span>{midiToHz(shown).toFixed(1)} Hz</span>
+          <span>{creature ? "输入音高" : midiToHz(shown).toFixed(1) + " Hz"}</span>
         </div>
         <div className="vk-row">
-          {!following && <button disabled={octave <= 2} onClick={() => shiftOctave(-1)}>− 八度</button>}
-          {!following && <button disabled={octave >= 5} onClick={() => shiftOctave(1)}>＋ 八度</button>}
-          <button aria-pressed={legato} onClick={() => setLegato(!legato)}>连奏</button>
-          {!live && !following && <button aria-pressed={hold} onClick={() => setHold(!hold)}>一字多音</button>}
+          {!following && !creature && <button disabled={range <= 2} onClick={() => shiftOctave(-1)}>− 八度</button>}
+          {!following && !creature && <button disabled={range >= 5} onClick={() => shiftOctave(1)}>＋ 八度</button>}
+          {!effect && <button aria-pressed={legato} onClick={() => setLegato(!legato)}>连奏</button>}
+          {!live && mode === "play" && <button aria-pressed={hold} onClick={() => setHold(!hold)}>一字多音</button>}
         </div>
       </div>
       <div className="vk-piano">
         {white.map(n => pianoKey(n, false))}
         {blacks.map(n => pianoKey(n, true))}
       </div>
-      <div className="vk-grid"><Fader name="vibrato"/><Fader name="glide"/></div>
-      <small>单声部 · {following ? "按提示弹奏，退格回上一个音，Home 从头练" : live ? "数字 1–8 选音" : "A–K 弹白键，W E T Y U 弹黑键，叠按触发连奏"} · Esc 静音</small>
+      {mode === "beatbox" ? <HumControls model={model}/> :
+        !creature && <div className="vk-grid"><Fader name="vibrato"/><Fader name="glide"/></div>}
+      <small>单声部 · {mode === "beatbox" ? "按住 A–K 或 MIDI 叠加哼唱，调节唇隙和软腭" :
+        creature ? "A–K 或 MIDI 控音高，松开新键回到仍按住的音" : following ? "按提示弹奏，退格回上一个音，Home 从头练" : live ? "数字 1–8 选音" : "A–K 弹白键，W E T Y U 弹黑键，叠按触发连奏"} · Esc 静音</small>
     </section>
     </div>
   </main>;

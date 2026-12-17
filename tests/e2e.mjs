@@ -30,8 +30,12 @@ try {
         super(...args);
         this.port.addEventListener("message", ({ data }) => {
           if (data.type === "telemetry") {
+            window.animal = null;
+            window.beatStep = data.beatStep;
             window.voiceLevel = data.t.outRms;
             window.voiceF0 = data.t.f0;
+          } else if (data.type === "ctelemetry") {
+            window.animal = data.t;
           }
         });
       }
@@ -466,6 +470,74 @@ try {
   await page.evaluate(() => window.sendMidi(144, 65, 80));
   await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 349) < 14);
   assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '晚');
+
+  // The same connected MIDI port and shared audio context follow the active airway.
+  await clickTool('动物声道');
+  await page.waitForURL(url + '#creature');
+  await page.locator('.creature-canvas').waitFor();
+  await page.evaluate(() => window.sendMidi(144, 60, 96));
+  await page.waitForFunction(() => window.animal?.id === 'songbird' &&
+    window.animal.outRms > 0.001 && Math.abs(window.animal.params.pitch - 2093) < 5);
+  await page.evaluate(() => window.sendMidi(128, 60, 0));
+  await page.waitForFunction(() => window.animal.gate < 0.01);
+  await page.keyboard.down('a');
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => window.animal.params.pitch > 2600 && window.animal.gate > 0.5);
+  await page.keyboard.up('d');
+  await page.waitForFunction(() => Math.abs(window.animal.params.pitch - 2093) < 5 && window.animal.gate > 0.5);
+  await page.keyboard.up('a');
+  const stage = page.locator('.vk-animal-stage');
+  const rect = await stage.boundingBox();
+  assert.ok(rect.width > 150 && rect.height > 150);
+  await page.mouse.move(rect.x + rect.width * 0.35, rect.y + rect.height * 0.65);
+  await page.mouse.down();
+  await page.waitForFunction(() => window.animal.params.pitch < 1400 && window.animal.params.pressure < 0.85 && window.animal.gate > 0.9);
+  await page.mouse.move(rect.x + rect.width * 0.68, rect.y + rect.height * 0.3, { steps: 5 });
+  await page.waitForFunction(() => window.animal.params.pitch > 3000 && window.animal.params.pressure > 1.3);
+  await page.mouse.up();
+  await page.waitForFunction(() => window.animal.gate < 0.01);
+  const species = page.getByLabel('动物声道模型');
+  for (const id of ['seal', 'alligator', 'elephant']) {
+    await species.selectOption(id);
+    await page.keyboard.down('g');
+    await page.waitForFunction(id => window.animal?.id === id && window.animal.outRms > 0.001, id);
+    await page.keyboard.up('g');
+    await page.waitForFunction(() => window.animal.gate < 0.01);
+  }
+  await page.getByLabel('发声动作').selectOption('trumpet');
+  await page.keyboard.press('a');
+  await page.waitForFunction(() => window.animal?.call === 'trumpet' && window.animal.outRms > 0.001);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !window.animal && window.voiceLevel < 0.001);
+  await clickTool('口技');
+  await page.waitForURL(url + '#beatbox');
+  await headCanvas.waitFor();
+  await page.keyboard.press('Digit4');
+  assert.equal(await page.getByLabel('口技动作').inputValue(), '3');
+  await page.locator('.vk-timeline button').nth(1).click();
+  assert.equal(await page.locator('.vk-timeline b').nth(1).innerText(), 'Pf');
+  await page.getByLabel('节奏预设').selectOption('2');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(() => window.beatStep > 0 && window.voiceLevel > 0.001);
+  await page.locator('.vk-timeline [aria-current=true]').waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 131) < 12);
+  await page.getByRole('slider', { name: '哼唱唇隙' }).press('ArrowRight');
+  await page.keyboard.up('a');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.beatStep === -1 && window.voiceLevel < 0.001);
+  await clickTool('开始循环');
+  await page.waitForFunction(() => window.beatStep >= 0);
+  await clickTool('动物声道');
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.animal?.id === 'elephant');
+  await clickTool('歌词演奏');
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => !window.animal && window.beatStep === -1 && window.voiceLevel < 0.001);
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 262) < 12);
+  await page.keyboard.up('a');
+
   await page.evaluate(() => window.unplug());
   await page.getByText('等待 MIDI 设备').waitFor();
   await page.waitForFunction(() => window.voiceLevel < 0.001);
@@ -499,7 +571,7 @@ try {
   await page.goto(url + 'index.html#play');
   await page.reload();
   await credit.waitFor();
-  for (const file of ['CHIMERA-LICENSE.txt', 'THREE-LICENSE.txt']) {
+  for (const file of ['CHIMERA-LICENSE.txt', 'THREE-LICENSE.txt', 'WANAKANA-LICENSE.txt']) {
     const notice = await page.evaluate(path => fetch(path).then(r => r.text()), './credits/' + file);
     assert.match(notice, /Permission is hereby granted/);
   }
@@ -532,6 +604,19 @@ try {
   await page.keyboard.down('d');
   await page.waitForFunction(() => window.voiceLevel > 0.001);
   await page.keyboard.up('d');
+  await page.goto(url + 'index.html#creature');
+  await page.reload();
+  await page.locator('.creature-canvas').waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.animal?.id === 'songbird' && window.animal.outRms > 0.001);
+  await page.keyboard.up('a');
+  await clickTool('口技');
+  await page.reload();
+  await headCanvas.waitFor();
+  await clickTool('开始循环');
+  await page.waitForFunction(() => window.beatStep >= 0 && window.voiceLevel > 0.001);
+  await go('实时发声');
+  await page.waitForFunction(() => !window.animal && window.beatStep === -1 && window.voiceLevel < 0.001);
   assert.deepEqual(errors, []);
   console.log('E2E OK');
 } finally {

@@ -7,12 +7,13 @@ import { initChimera, chimeraModule } from "../src/wasm/chimera.ts";
 
 await initChimera(readFileSync(new URL("../src/wasm/chimera.wasm", import.meta.url)));
 globalThis.sampleRate = 48000;
-let Processor;
+let Processor, creatureFrame;
 const frames = [];
 let time = 0;
 globalThis.AudioWorkletProcessor = class {
   port = { postMessage(message) {
     if (message.type === "error") throw Error(message.message);
+    if (message.type === "ctelemetry") creatureFrame = message.t;
     if (message.type === "telemetry") frames.push({ at: time, ...message.t });
   } };
 };
@@ -210,4 +211,57 @@ test("English dictionary, Hangul and kana drive the same physical singer and ali
     singer.stop();
     render(330);
   }
+});
+
+test("four sustained physical airways report pressure, all calls render and return to silence", async () => {
+  const { CREATURES } = await import("../src/wasm/engine.ts");
+  const { creatureHz, atFraction } = await import("../src/xiaohe/tractInstrument.ts");
+  let calls = 0;
+  for (const def of CREATURES) {
+    const pitch = def.params.find(p => p.role === "pitch");
+    for (let midi = 0; midi <= 127; midi++) {
+      const hz = creatureHz(midi, pitch);
+      assert.ok(hz >= pitch.min && hz <= pitch.max);
+    }
+    engine.setCreature(def.id, { pitch: creatureHz(60, pitch) });
+    engine.gate(1);
+    assert.ok(render(700) > 0.001, def.id);
+    assert.equal(creatureFrame.id, def.id);
+    assert.ok(Object.values(creatureFrame.tubes).some(tube => tube.rms.some(x => x > 0)));
+    assert.ok(Math.abs(creatureFrame.params.pitch - creatureHz(60, pitch)) < 1);
+    engine.gate(0);
+    render(400);
+    assert.ok(atFraction(pitch, 0.75) > atFraction(pitch, 0.25));
+    for (const call of def.calls) {
+      engine.playCall(call.id);
+      assert.ok(render(550) > 0.0001, def.id + "." + call.id);
+      engine.stopCall();
+      render(200);
+      calls++;
+    }
+    engine.setCreature("human");
+    render(450);
+    assert.ok(render(100) < 0.005);
+  }
+  assert.equal(calls, 15);
+});
+
+test("beatbox gestures and a live sequence use the worklet, including stop during a loop", async () => {
+  const { BEAT_SOUNDS, BEAT_PRESETS, beatReady, parseBeat, NEUTRAL } = await import("../src/wasm/engine.ts");
+  worklet.port.onmessage({ data: { type: "artic", values: beatReady(useVoice.getState().body) } });
+  for (const s of BEAT_SOUNDS) {
+    engine.beatHit(s.id);
+    assert.ok(render(380) > 0.0005, s.id);
+    render(150);
+  }
+  for (const p of BEAT_PRESETS) {
+    const steps = parseBeat(p.text);
+    assert.equal(steps.length, 16);
+    engine.setBeat({ steps, bpm: p.bpm, swing: p.swing, playing: true });
+    assert.ok(render(550) > 0.001, p.name);
+    engine.setBeat({ playing: false });
+    render(300);
+    assert.ok(render(120) < 0.005);
+  }
+  worklet.port.onmessage({ data: { type: "artic", values: NEUTRAL } });
 });
