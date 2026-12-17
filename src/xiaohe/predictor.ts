@@ -65,14 +65,48 @@ function getOverride(overrides: OverrideMap | undefined, idx: number): { len: nu
   return (overrides as Readonly<Record<number, { len: number; text: string }>>)[idx];
 }
 
+const SPOKEN_CONTEXT: Record<string, string> = {
+  想: "喝吃睡去买请", 要: "喝吃去买", 请: "稍问帮坐进", 太: "贵快慢热冷",
+  在: "哪里家", 能: "听说看", 听: "懂清见", 喝: "水茶", 再: "见说来",
+};
+
 export class PinyinPredictor {
   private readonly phrases = new Map<string, LexiconEntry[]>();
   private readonly chars = new Map<string, LexiconEntry[]>();
   private maxLen = 4;
   private mergedExternal = false;
+  private personal = new Map<string, number>();
+  learning = false;
+
+  setLearning(enabled: boolean) {
+    this.learning = enabled;
+    try { localStorage.setItem("voicekey.learning", String(enabled)); } catch { /* session only */ }
+  }
+
+  clearPersonal() {
+    this.personal.clear();
+    try { localStorage.removeItem("voicekey.choices"); } catch { /* session only */ }
+  }
+
+  learn(items: readonly PredictInputItem[], text: string) {
+    if (!this.learning || !items.length || items.some(s => s.pause)) return;
+    const key = items.map(s => s.pinyin).join(" ") + "/" + text;
+    const count = this.personal.get(key) ?? 0;
+    this.personal.delete(key);
+    this.personal.set(key, Math.min(12, count + 1));
+    if (this.personal.size > 256) this.personal.delete(this.personal.keys().next().value!);
+    try { localStorage.setItem("voicekey.choices", JSON.stringify([...this.personal])); } catch { /* session only */ }
+  }
 
   constructor() {
     this.seedDefaults();
+    try {
+      this.learning = localStorage.getItem("voicekey.learning") === "true";
+      const choices = JSON.parse(localStorage.getItem("voicekey.choices") ?? "[]");
+      for (const [key, n] of choices.slice(-256)) {
+        if (typeof key === "string" && Number.isInteger(n) && n > 0 && n <= 12) this.personal.set(key, n);
+      }
+    } catch { /* storage unavailable */ }
   }
 
   private addEntry(map: Map<string, LexiconEntry[]>, key: string, entry: LexiconEntry): void {
@@ -202,8 +236,10 @@ export class PinyinPredictor {
       }
       return [];
     }
-    return [...raw]
-      .map((entry) => ({ ...entry, score: this.scoreEntry(entry, slice) }))
+    return raw.map(entry => {
+        const n = this.learning ? this.personal.get(key + "/" + entry.text) ?? 0 : 0;
+        return { ...entry, score: this.scoreEntry(entry, slice) + 3 * Math.log2(n + 1) };
+      })
       .sort((a, b) => b.score - a.score);
   }
 
@@ -285,6 +321,16 @@ export class PinyinPredictor {
           const slice = run.items.slice(i, i + len);
           const matches = this.lookupSpan(slice);
           if (!matches.length) continue;
+          // Resolve a single ambiguous syllable from the preceding spoken phrase.
+          // A longer dictionary match can still supersede it when more input arrives.
+          if (len === 1 && i > 0 && !slice[0].tone) {
+            const prev = dpSeg[i]?.text.at(-1);
+            const bonus = prev && SPOKEN_CONTEXT[prev];
+            if (bonus) {
+              for (const m of matches) if (bonus.includes(m.text)) m.score += 3;
+              matches.sort((a, b) => b.score - a.score);
+            }
+          }
           const best = matches[0];
           const candScore = dpScore[i] + best.score;
           const next = i + len;
@@ -341,7 +387,12 @@ export class PinyinPredictor {
 
       // First include matches for the active segment itself
       const activeSlice = items.slice(activeSeg.start, activeSeg.start + activeSeg.len);
-      for (const entry of this.lookupSpan(activeSlice).slice(0, 8)) {
+      const ranked = this.lookupSpan(activeSlice);
+      if (!activeSeg.locked) {
+        const selected = ranked.findIndex(e => e.text === activeSeg.text);
+        if (selected > 0) ranked.unshift(...ranked.splice(selected, 1));
+      }
+      for (const entry of ranked.slice(0, 8)) {
         pushCand(activeSeg.start, activeSeg.len, entry);
       }
 

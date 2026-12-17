@@ -1,3 +1,4 @@
+import { createOutput, type Output } from "./output.ts";
 /**
  * Main-thread side of the audio engine: AudioContext + worklet node + analyser, coalesced
  * parameter messages (at most one per animation frame per kind) and telemetry fan-out.
@@ -44,9 +45,9 @@ export class AudioEngine {
   /** long time-domain window for the waveform scope */
   analyserScope: AnalyserNode | null = null;
   private master: GainNode | null = null;
-  /** "close mic" chain: proximity bass, presence, compression (beatboxers cup the mic) */
-  private micIn: AudioNode | null = null;
-  private micOn = false;
+  private output: Output = "dry";
+  private route?: ReturnType<typeof createOutput>;
+  private starting?: Promise<void>;
   latest: TelemetryMessage | null = null;
   /** performance.now() when `latest` arrived */
   private latestAt = 0;
@@ -101,11 +102,13 @@ export class AudioEngine {
   }
 
   async start(): Promise<void> {
+    if (this.starting) return this.starting;
     if (this.ctx) {
       await this.ctx.resume();
       return;
     }
-    await this.build(FULL_RATE);
+    this.starting = this.build(FULL_RATE).finally(() => { this.starting = undefined; });
+    return this.starting;
   }
 
   /**
@@ -156,27 +159,8 @@ export class AudioEngine {
     const scope = ctx.createAnalyser();
     scope.fftSize = 16384;
     this.analyserScope = scope;
-    // close-mic chain: proximity effect (low shelf), presence peak, fast compressor, make-up
-    const shelf = ctx.createBiquadFilter();
-    shelf.type = "lowshelf";
-    shelf.frequency.value = 120;
-    shelf.gain.value = 9;
-    const presence = ctx.createBiquadFilter();
-    presence.type = "peaking";
-    presence.frequency.value = 3500;
-    presence.Q.value = 0.8;
-    presence.gain.value = 3;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -28;
-    comp.knee.value = 8;
-    comp.ratio.value = 5;
-    comp.attack.value = 0.002;
-    comp.release.value = 0.12;
-    const makeup = ctx.createGain();
-    makeup.gain.value = 2.2;
-    shelf.connect(presence).connect(comp).connect(makeup).connect(master);
-    this.micIn = shelf;
-    node.connect(this.micOn ? shelf : master);
+    this.route = createOutput(ctx, node, master);
+    this.route(this.output, true);
     master.connect(ctx.destination);
     master.connect(analyser);
     master.connect(fast);
@@ -302,9 +286,9 @@ export class AudioEngine {
   }
 
   /** Send a gestural plan (times relative to now). Returns the request id. */
-  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true): number {
+  schedule(plan: { gestures: import("../wasm/types.ts").Gesture[]; segments: import("../wasm/types.ts").PlannedSegment[]; end: number }, replace = true, lead = 0.03): number {
     const id = ++this.speakId;
-    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace });
+    this.send({ type: "schedule", gestures: plan.gestures, segments: plan.segments, end: plan.end, id, replace, lead });
     return id;
   }
 
@@ -415,14 +399,15 @@ export class AudioEngine {
     ipc({ type: "followHost", on });
   }
 
-  /** Route the voice through the close-mic chain (on) or straight to the output (off). */
+  setOutput(output: Output): void {
+    if (inPlugin) return ipc({ type: "mic", on: output !== "dry" });
+    if (output === this.output) return;
+    this.output = output;
+    this.route?.(output);
+  }
+
   setMic(on: boolean): void {
-    if (inPlugin) return ipc({ type: "mic", on });
-    if (on === this.micOn) return;
-    this.micOn = on;
-    if (!this.node || !this.master || !this.micIn) return;
-    this.node.disconnect();
-    this.node.connect(on ? this.micIn : this.master);
+    this.setOutput(on ? "natural" : "dry");
   }
 
   setBeat(m: { steps?: import("../wasm/types.ts").BeatStep[] | (import("../wasm/types.ts").BeatStep | null)[]; bpm?: number; swing?: number; playing?: boolean; preset?: string | null }): void {

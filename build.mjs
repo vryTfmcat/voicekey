@@ -112,6 +112,9 @@ if (process.argv.includes('--pack')) {
     '- `1–9`：选候选字并读出',
     '- `Enter`：朗读当前句（常用语页支持 `Shift + Enter` 换行、`Ctrl + Enter` 重复）',
     '- `Esc`：立即静音',
+    '- 连打时建议开启「智能连读」，可在「声音工作台」调整语速、气声和外放效果',
+    '- 「旋律演奏」输入歌词后按 Enter，A S D F G H J K 弹白键，W E T Y U 弹黑键，Shift 换音不换字',
+    '- 「实时双拼」用数字 1–8 选音，按住韵母持续歌唱',
     '',
   ].join('\r\n');
   writeFileSync(join(bundleDir, 'README.md'), note);

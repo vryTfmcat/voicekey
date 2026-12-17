@@ -2,14 +2,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const chimera = resolve(root, process.env.CHIMERA_ROOT || '../Chimera');
-const pw = await import(
-  pathToFileURL(join(chimera, 'node_modules/playwright-core/index.js')).href
-);
-const { chromium } = pw.default ?? pw;
+import { chromium } from 'playwright-core';
 
 const child = spawn('python3', ['-B', 'serve.py', '--port', '0'], {
   cwd: root,
@@ -26,6 +22,21 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(8000);
 
+  // Observe real audio-thread output without adding an app debug API.
+  await page.addInitScript(() => {
+    const NativeNode = window.AudioWorkletNode;
+    window.AudioWorkletNode = class extends NativeNode {
+      constructor(...args) {
+        super(...args);
+        this.port.addEventListener("message", ({ data }) => {
+          if (data.type === "telemetry") {
+            window.voiceLevel = data.t.outRms;
+            window.voiceF0 = data.t.f0;
+          }
+        });
+      }
+    };
+  });
   const errors = [];
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(`console.error: ${m.text()}`);
@@ -255,6 +266,60 @@ try {
   await page.locator('.xh-nav-tabs').getByRole('button', { name: '实时发声' }).click();
   await page.locator('.xh-stage').waitFor();
 
+  // Studio & instrument must never consume typing shortcuts or clear speech history.
+  await page.locator('.vk-connect input').uncheck();
+  await page.locator('.vk-connect input').check();
+  await page.keyboard.type('vsgo', { delay: 65 });
+  await page.locator('.xh-word-seg', { hasText: '中' }).first().waitFor();
+  assert.equal(await page.locator('.xh-syllable-chip').count(), 2);
+  const go = name => page.locator('.xh-nav-tabs').getByRole('button', { name }).click();
+  await go('声音工作台');
+  await page.getByRole('button', { name: '清晰播报' }).click();
+  await page.locator('.vk-studio summary').click();
+  await page.getByRole('slider', { name: '气声' }).press('ArrowRight');
+  await page.getByRole('button', { name: '保存音色' }).click();
+  await page.getByText('已保存在本机').waitFor();
+  await page.getByRole('button', { name: '恢复默认', exact: true }).click();
+  await page.getByRole('button', { name: '载入我的音色' }).click();
+  assert.equal(await page.getByLabel('输出效果').inputValue(), 'clear');
+  for (const name of ['A · 经典近麦', 'B · 当前效果']) {
+    await page.getByRole('button', { name }).click();
+    await page.waitForFunction(() => window.voiceLevel > 0.002);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.voiceLevel < 0.001);
+  }
+  await go('旋律演奏');
+  const lyrics = page.getByRole('textbox', { name: '歌词' });
+  await lyrics.fill('我爱你中国');
+  await lyrics.press('Enter');
+  await page.locator('.vk-lyrics button').nth(4).waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 262) < 10);
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('d');
+  await page.waitForFunction(() => Math.abs(window.voiceF0 - 330) < 10);
+  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '我');
+  await page.keyboard.up('a');
+  await page.keyboard.up('Shift');
+  await page.keyboard.down('f');
+  await page.keyboard.up('d');
+  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '爱');
+  await page.keyboard.up('f');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  await page.getByRole('button', { name: '实时双拼' }).click();
+  await page.keyboard.press('Digit3');
+  await page.keyboard.press('n');
+  await page.keyboard.down('i');
+  await page.locator('.vk-lyrics strong', { hasText: 'ni' }).waitFor();
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 330) < 10);
+  await page.keyboard.press('Digit5');
+  await page.waitForFunction(() => Math.abs(window.voiceF0 - 392) < 10);
+  await page.keyboard.press('Escape');
+  await page.keyboard.up('i');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  await go('实时发声');
+  assert.equal(await page.locator('.xh-syllable-chip').count(), 2);
+
   // 7. Navigate to text.html and test phrase + audio meter + phoneme sequencer link
   await page.click('a[href="./text.html"]');
   await page.waitForURL(`${url}text.html`);
@@ -276,6 +341,17 @@ try {
   await page.reload();
   await page.locator('.xh-setup-backdrop').waitFor();
 
+  // Both new pages and WASM are available without a network connection.
+  await page.goto(url + 'index.html#play');
+  await page.reload();
+  await page.locator('.vk-piano').waitFor();
+  await page.locator('.vk-lyrics button').first().waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.voiceLevel > 0.001);
+  await go('声音工作台');
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  assert.equal(await page.getByLabel('输出效果').inputValue(), 'clear');
   assert.deepEqual(errors, []);
   console.log('E2E OK');
 } finally {

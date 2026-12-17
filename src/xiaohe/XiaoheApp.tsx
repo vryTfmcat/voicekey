@@ -15,7 +15,6 @@ import {
   handleLetterUp,
   handleSpaceDown,
   handleSpaceUp,
-  midiToHz,
   panicSilence,
   playDemoPhrase,
   releaseAllOnBlur,
@@ -52,13 +51,25 @@ import {
   type ToneKeyBindings,
 } from "./toneBindings.ts";
 import { ToneKeyModal } from "./ToneKeyModal.tsx";
+import { useVoice, midiToHz } from "./voice.ts";
+import { presetOf } from "../ui/body.ts";
+import { Studio } from "./Studio.tsx";
+import { Performance } from "./Performance.tsx";
+import "./studio.css";
 import { TractCanvas } from "./TractCanvas.tsx";
+
+export type Page = "keyboard" | "practice" | "studio" | "play";
+
+function pageFromHash(): Page {
+  const hash = window.location.hash.slice(1);
+  return hash === "practice" || hash === "studio" || hash === "play" ? hash : "keyboard";
+}
 
 export interface XiaoheAppProps {
   initialPickedScheme?: InputSchemeId | null;
   initialSetupOpen?: boolean;
   autoActivateOnMount?: boolean;
-  initialTab?: "keyboard" | "practice";
+  initialTab?: Page;
 }
 
 const BODY_OPTIONS: { id: BodyName; label: string }[] = [
@@ -184,9 +195,10 @@ export function XiaoheApp({
   const toneMode = useXiaoheStore((s) => s.toneMode);
   const toneBindings = useXiaoheStore((s) => s.toneBindings);
   const selectedTone = useXiaoheStore((s) => s.selectedTone);
-  const bodyName = useXiaoheStore((s) => s.bodyName);
-  const midi = useXiaoheStore((s) => s.midi);
-  const micBoost = useXiaoheStore((s) => s.micBoost);
+  const { voice, change, body, setBody, connected, setConnected, lastOutput } = useVoice();
+  const bodyName = presetOf(body);
+  const midi = voice.midi;
+  const stopRef = useRef<(() => void) | null>(null);
   const started = useXiaoheStore((s) => s.started);
   const lexiconLoaded = useXiaoheStore((s) => s.lexiconLoaded);
   const sentenceSpeaking = useXiaoheStore((s) => s.sentenceSpeaking);
@@ -206,20 +218,16 @@ export function XiaoheApp({
   const setMode = useXiaoheStore((s) => s.setMode);
   const setToneMode = useXiaoheStore((s) => s.setToneMode);
   const setToneBindings = useXiaoheStore((s) => s.setToneBindings);
-  const setBodyName = useXiaoheStore((s) => s.setBodyName);
-  const setMidi = useXiaoheStore((s) => s.setMidi);
-  const setMicBoost = useXiaoheStore((s) => s.setMicBoost);
   const ensureStarted = useXiaoheStore((s) => s.ensureStarted);
   const pickCandidate = useXiaoheStore((s) => s.pickCandidate);
   const setFocusSegment = useXiaoheStore((s) => s.setFocusSegment);
   const clearHistory = useXiaoheStore((s) => s.clearHistory);
 
-  const [activeTab, setActiveTab] = useState<"keyboard" | "practice">(
-    () => initialTab ?? (window.location.hash === "#practice" ? "practice" : "keyboard"),
-  );
+  const [activeTab, setActiveTab] = useState<Page>(() => initialTab ?? pageFromHash());
+  const typingPage = activeTab === "keyboard" || activeTab === "practice";
   const [largeOpen, setLargeOpen] = useState(false);
   const [largeFlipped, setLargeFlipped] = useState(false);
-  const [setupOpen, setSetupOpen] = useState(initialSetupOpen);
+  const [setupOpen, setSetupOpen] = useState(initialSetupOpen && typingPage);
   const [keybindOpen, setKeybindOpen] = useState(false);
   const [pickedScheme, setPickedScheme] = useState<InputSchemeId | null>(initialPickedScheme);
   const [activeTone, setActiveTone] = useState<BindableTone | undefined>(undefined);
@@ -289,30 +297,26 @@ export function XiaoheApp({
     return () => window.removeEventListener("voicekey:offline", onOffline);
   }, []);
 
-  // Sync activeTab with URL hash
-  useEffect(() => {
-    const onHashChange = () => {
-      const next = window.location.hash === "#practice" ? "practice" : "keyboard";
-      setActiveTab(next);
-    };
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  const switchTab = useCallback((next: Page, navigate = true) => {
+    if (next === activeTab) return;
+    stopRef.current?.();
+    panicSilence();
+    heldCodesRef.current.clear();
+    pointerActiveRef.current.clear();
+    syncActiveTone();
+    if (next === "practice" || activeTab === "practice") clearHistory();
+    setLargeOpen(false);
+    setKeybindOpen(false);
+    setSetupOpen(false);
+    setActiveTab(next);
+    if (navigate) window.history.pushState(null, "", next === "keyboard" ? "#" : "#" + next);
+  }, [activeTab, clearHistory, syncActiveTone]);
 
-  const switchTab = useCallback(
-    (next: "keyboard" | "practice") => {
-      if (next === activeTab) return;
-      panicSilence();
-      clearHistory();
-      setActiveTab(next);
-      if (next === "practice") {
-        window.location.hash = "practice";
-      } else if (window.location.hash === "#practice") {
-        window.history.replaceState(null, "", "#");
-      }
-    },
-    [activeTab, clearHistory],
-  );
+  useEffect(() => {
+    const changePage = () => switchTab(pageFromHash(), false);
+    window.addEventListener("hashchange", changePage);
+    return () => window.removeEventListener("hashchange", changePage);
+  }, [switchTab]);
 
   const rows = useMemo(() => rowsForScheme(scheme), [scheme]);
 
@@ -374,6 +378,12 @@ export function XiaoheApp({
   const toneMeta = toneModes.find((x) => x.id === toneMode)!;
 
   useEffect(() => {
+    if (activeTab === "play") return;
+    if (activeTab === "studio") {
+      const escape = (e: KeyboardEvent) => { if (e.code === "Escape") panicSilence(); };
+      window.addEventListener("keydown", escape);
+      return () => window.removeEventListener("keydown", escape);
+    }
     const reconcileModifierFlags = (e: KeyboardEvent) => {
       if (!e.shiftKey) {
         heldCodesRef.current.delete("ShiftLeft");
@@ -587,7 +597,7 @@ export function XiaoheApp({
   const quanpinCanCommit = scheme === "quanpin" && LEGAL_SYLLABLES.has(quanpinBuffer);
 
   return (
-    <div className="xh-shell">
+    <div className={typingPage ? "xh-shell" : "xh-shell vk-shell"}>
       <header className="xh-header">
         {/* Row 1: Unified Global Navigation & Engine Actions */}
         <div className="xh-navbar">
@@ -620,6 +630,10 @@ export function XiaoheApp({
             >
               打字练习
             </button>
+            <button type="button" className={activeTab === "play" ? "is-active" : ""}
+              onClick={e => { e.currentTarget.blur(); switchTab("play"); }}>旋律演奏</button>
+            <button type="button" className={activeTab === "studio" ? "is-active" : ""}
+              onClick={e => { e.currentTarget.blur(); switchTab("studio"); }}>声音工作台</button>
             <a href="./text.html" className="xh-nav-link">
               常用语 / 文本 ↗
             </a>
@@ -634,17 +648,18 @@ export function XiaoheApp({
           </nav>
 
           <div className="xh-nav-actions">
-            <button
+            {typingPage && <button
               type="button"
               className="xh-guide-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
+                panicSilence();
                 setPickedScheme(scheme);
                 setSetupOpen(true);
               }}
             >
               按键说明
-            </button>
+            </button>}
 
             <button
               type="button"
@@ -663,6 +678,7 @@ export function XiaoheApp({
               className="xh-silence-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
+                stopRef.current?.();
                 panicSilence();
               }}
             >
@@ -672,7 +688,7 @@ export function XiaoheApp({
         </div>
 
         {/* Row 2: Unified Keyboard, Tone & Voice Controls */}
-        <div className="xh-toolbar">
+        {typingPage && <div className="xh-toolbar">
           <div className="xh-group">
             <span className="xh-group-label">方案</span>
             <div className="xh-seg" role="group" aria-label="输入方案">
@@ -748,7 +764,7 @@ export function XiaoheApp({
                   className={bodyName === b.id ? "is-active" : ""}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    setBodyName(b.id);
+                    setBody(b.id);
                   }}
                 >
                   {b.label}
@@ -764,28 +780,34 @@ export function XiaoheApp({
                 max={68}
                 step={1}
                 value={midi}
-                onChange={(e) => setMidi(Number(e.target.value))}
+                onChange={(e) => change({ midi: Number(e.target.value) })}
               />
             </label>
 
-            <label className="xh-mic-toggle" title="开启近麦存在感与压缩，提升外放可懂度">
+            <label className="xh-mic-toggle" title="在原始声道与工作台输出效果间切换">
               <input
                 type="checkbox"
-                checked={micBoost}
+                checked={voice.output !== "dry"}
                 onChange={(e) => {
                   e.currentTarget.blur();
-                  setMicBoost(e.target.checked);
+                  change({ output: e.target.checked ? lastOutput : "dry" });
                 }}
               />
               <span>外放增强</span>
             </label>
+            <label className="vk-connect" title="根据打字节奏保留韵母和收尾，关闭可恢复逐字打断">
+              <input type="checkbox" checked={connected}
+                onChange={e => { panicSilence(); setConnected(e.target.checked); e.target.blur(); }}/>
+              智能连读
+            </label>
           </div>
-        </div>
+        </div>}
       </header>
 
       {audioError && <div className="xh-error">音频启动提示：{audioError}</div>}
 
-      {activeTab === "practice" ? (
+      {activeTab === "play" ? <Performance stopRef={stopRef} sentence={prediction.text}/> :
+        activeTab === "studio" ? <Studio sentence={prediction.text}/> : activeTab === "practice" ? (
         <PracticePanel
           scheme={scheme}
           toneMode={toneMode}
@@ -1137,7 +1159,7 @@ export function XiaoheApp({
         </main>
       )}
 
-      <section className="xh-keyboard-wrap" aria-label="多方案发声键盘">
+      {typingPage && <section className="xh-keyboard-wrap" aria-label="多方案发声键盘">
         <div className="xh-kb-header">
           {scheme === "quanpin" ? (
             quanpinBuffer ? (
@@ -1267,6 +1289,7 @@ export function XiaoheApp({
               className="xh-util-btn"
               onClick={(e) => {
                 e.currentTarget.blur();
+                stopRef.current?.();
                 panicSilence();
               }}
             >
@@ -1340,7 +1363,7 @@ export function XiaoheApp({
             </button>
           </div>
         </div>
-      </section>
+      </section>}
 
       {setupOpen && (
         <SetupModal

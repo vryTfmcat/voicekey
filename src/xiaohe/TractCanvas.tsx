@@ -6,14 +6,15 @@
 import { useEffect, useRef } from "react";
 import { engine } from "../audio/AudioEngine.ts";
 import { VoiceModel } from "../ui/analysis.ts";
-import { PRESETS, sameBody } from "../ui/body.ts";
+import { sameBody } from "../ui/body.ts";
 import { V } from "../ui/colors.ts";
 import { mouthWords, type MouthWord } from "../ui/mouthWords.ts";
 import { AnatomyRenderer, type Slot, type ViewFlags } from "../ui/render/anatomy.ts";
 import { Glow } from "../ui/render/vector.ts";
 import { cssScale } from "../ui/useCanvas.ts";
 import { NEUTRAL } from "../wasm/engine.ts";
-import { midiToHz, useXiaoheStore } from "./keyboardAudio.ts";
+import { midiToHz, useVoice } from "./voice.ts";
+import { useXiaoheStore } from "./keyboardAudio.ts";
 
 const VIEW_FLAGS: ViewFlags = {
   pressure: true,
@@ -59,20 +60,19 @@ function currentMouthWord(): MouthWord | null {
 }
 
 export function TractCanvas() {
-  const bodyName = useXiaoheStore((s) => s.bodyName);
+  const body = useVoice(s => s.body);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const modelRef = useRef<VoiceModel | null>(null);
 
   useEffect(() => {
-    const body = PRESETS[bodyName];
     const m = new VoiceModel(body, engine.sampleRate || 48000);
     modelRef.current = m;
     return () => {
       if (modelRef.current === m) modelRef.current = null;
       m.dispose();
     };
-  }, [bodyName]);
+  }, [body]);
 
   useEffect(() => {
     const canvas = canvasRef.current!;
@@ -110,8 +110,7 @@ export function TractCanvas() {
       last = now;
       if (Math.min(2, window.devicePixelRatio || 1) !== dpr) fit();
 
-      const st = useXiaoheStore.getState();
-      const body = PRESETS[st.bodyName];
+      const { voice, body } = useVoice.getState();
       const tele = engine.latest && sameBody(engine.latest.body, body) ? engine.latest : null;
       const artic = tele ? VoiceModel.articFromArray(tele.t.artic) : NEUTRAL;
       renderer.face.update(tele, elapsed);
@@ -135,7 +134,7 @@ export function TractCanvas() {
         ];
 
         const info: string[] = [
-          `F0 ${(tele && tele.t.voicing > 0.25 ? tele.t.f0 : midiToHz(st.midi)).toFixed(0)} Hz`,
+          `F0 ${(tele && tele.t.voicing > 0.25 ? tele.t.f0 : midiToHz(voice.midi)).toFixed(0)} Hz`,
           `口唇 ${frame.lipArea.toFixed(1)} cm²`,
         ];
         if (tele) {

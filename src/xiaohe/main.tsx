@@ -15,7 +15,7 @@ import {
 import { SetupModal } from "./SetupModal.tsx";
 import type { InputSchemeId } from "./schemes.ts";
 import { loadToneBindings } from "./toneBindings.ts";
-import type { XiaoheAppProps } from "./XiaoheApp.tsx";
+import type { XiaoheAppProps, Page } from "./XiaoheApp.tsx";
 
 const VALID_SCHEMES = new Set<InputSchemeId>(["xiaohe", "ziranma", "ms", "quanpin"]);
 
@@ -32,7 +32,9 @@ function readSavedScheme(): InputSchemeId {
   return "xiaohe";
 }
 
-function readInitialTab(): "keyboard" | "practice" {
+function readInitialTab(): Page {
+  if (window.location.hash === "#play") return "play";
+  if (window.location.hash === "#studio") return "studio";
   return window.location.hash === "#practice" ? "practice" : "keyboard";
 }
 
@@ -43,7 +45,7 @@ function BootCoordinator() {
   const [toneBindings] = useState(() => loadToneBindings());
   const [pickedScheme, setPickedScheme] = useState<InputSchemeId | null>(null);
   const [pendingAutoEnter, setPendingAutoEnter] = useState(false);
-  const [activeTab, setActiveTab] = useState<"keyboard" | "practice">(() => readInitialTab());
+  const [activeTab, setActiveTab] = useState<Page>(() => readInitialTab());
   const [offlineText, setOfflineText] = useState<string>(
     () => window.__voicekeyOfflineStatus ?? "准备离线资源",
   );
@@ -103,7 +105,7 @@ function BootCoordinator() {
               className={activeTab === "keyboard" ? "is-active" : ""}
               onClick={() => {
                 setActiveTab("keyboard");
-                if (window.location.hash === "#practice") history.replaceState(null, "", "#");
+                history.replaceState(null, "", "#");
               }}
             >
               实时发声
@@ -118,6 +120,12 @@ function BootCoordinator() {
             >
               打字练习
             </button>
+            {(["play", "studio"] as const).map(page => (
+              <button key={page} className={activeTab === page ? "is-active" : ""}
+                onClick={() => { setActiveTab(page); window.location.hash = page; }}>
+                {page === "play" ? "旋律演奏" : "声音工作台"}
+              </button>
+            ))}
             <a href="./text.html" className="xh-nav-link">
               常用语 / 文本 ↗
             </a>
@@ -157,7 +165,7 @@ function BootCoordinator() {
         <div className="xh-skel-keys" />
       </section>
 
-      <SetupModal
+      {(activeTab === "keyboard" || activeTab === "practice") && <SetupModal
         scheme={savedScheme}
         pickedScheme={pickedScheme}
         onPickScheme={setPickedScheme}
@@ -169,7 +177,7 @@ function BootCoordinator() {
         engineProgress={progress}
         pendingAutoEnter={pendingAutoEnter}
         onRetryEngine={() => void startBoot()}
-      />
+      />}
     </div>
   );
 }

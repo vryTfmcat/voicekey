@@ -4,9 +4,18 @@
 
 **在线体验（GitHub Pages）**：https://vrytfmcat.github.io/voicekey/
 
-语键（VoiceKey）将键盘输入直接变成实时口腔声道演奏与清晰中文语音，面向实时发声表达、辅助沟通（AAC）与离线桌面/便携场景，全部词典与物理声道 WASM 引擎均可在本地完全离线运行。
+语键（VoiceKey）将键盘输入直接变成实时口腔声道演奏与清晰中文语音，面向即时交流、人声演奏与离线桌面/便携场景，全部词典与物理声道 WASM 引擎均可在本地完全离线运行。
 
 ---
+
+## v0.2 · 连读、音色与演奏
+
+- [实时发声](https://vrytfmcat.github.io/voicekey/) 默认开启「智能连读」。以小鹤双拼 `VS GO`（中国）为例，下一字起音时会先给上一字的鼻韵尾留出时间。关闭可对比旧的逐字打断方式。流畅打字适合快速输入，Voder 保留声母预发和无调长按。
+- [声音工作台](https://vrytfmcat.github.io/voicekey/#studio) 提供 8 种预设、连续声道体型混合和 6 种输出效果。展开高级调节可设肺压、张力、滑音时间和演奏颤音等。试听 A 使用经典近麦与原有朗读，B 使用当前效果与新韵律。两次使用相同声源，音量可能不同。
+- [旋律演奏](https://vrytfmcat.github.io/voicekey/#play) 为单声部。输入歌词后按 Enter，使用 `A S D F G H J K` 弹白键、`W E T Y U` 弹黑键，或直接触摸琴键。叠按可连奏，按住 Shift 换音可一字多音。单击歌词定位，Home 从头开始，Esc 静音。实时双拼模式用 `1–8` 选音高，输入双拼后按住韵母，期间换音高可滑音。
+- 说话、演奏与工作台共享音色，切换这三个页面会保留已输入的说话内容。演奏时数字键只控制音高。首次联网看到「离线可用」后，可断网打开这些页面。
+
+声音设置自动保存在当前浏览器，「保存音色」额外保留一个可随时载入的快照。个人词频默认关闭，在工作台开启后只记录主动选中的拼音、词与次数，最多 256 项，可单独清空。实时预测根据已输入的上下文选音，不反复纠正已发出的字，Enter 用完整句子重新规划变调、轻声与停顿。极快连打时会压缩尚未播完的动作，清晰度仍受输入速度影响。
 
 ## 核心特性
 
@@ -34,7 +43,7 @@
 
 ## 本地开发与构建
 
-环境要求：Node.js 22+（可选 Python 3 启动本地离线服务）
+完整测试需要 Node.js 22.15+、Python 3 和本机 Chrome。Playwright Core 仅用于开发测试。
 
 ```sh
 # 1. 安装依赖
@@ -48,7 +57,23 @@ npm run build
 
 # 4. 额外打包 Windows ThinkBook 离线包（输出到 release/个人说话键盘-ThinkBook/）
 npm run pack
+
+# 5. 验证本地服务、WASM 音频与浏览器交互
+node --test tests/server.test.mjs
+npm run test:audio
+node tests/e2e.mjs
 ```
+
+### 代码分层
+
+| 层 | 入口 | 职责 |
+| --- | --- | --- |
+| 输入与预测 | `schemes.ts`、`predictor.ts`、`mandarinSyllable.ts` | 击键、拼音、候选与音节 |
+| 说话与演奏 | `keyboardAudio.ts`、`prosody.ts`、`singing.ts` | 声调、语流、持音与滑音 |
+| 声源与声道 | `voice.ts`、`src/wasm/`、`src/worklet/` | 音色、声道几何及实时渲染 |
+| 输出 | `src/audio/AudioEngine.ts`、`src/audio/output.ts` | 路由、滤波、动态压缩与空间效果 |
+
+表中省略目录的文件位于 `src/xiaohe/`。
 
 启动本地离线服务（默认监听 `http://127.0.0.1:18796/`）：
 

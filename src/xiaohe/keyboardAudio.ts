@@ -3,12 +3,13 @@
  * Supports:
  *  - 4 input schemes: Xiaohe, Ziranma, Microsoft Shuangpin, and incremental Quanpin
  *  - 2 tactile feels: "voder" (live consonant/pressure) vs "typing" (silent pre-shape)
- *  - 4 tone modes: "predict", "modifier" (Tab=1, CapsLock=2, Shift=3, Ctrl=4), "flat", and "digit" (1-5)
+ *  - 4 tone modes: predict, modifier with configurable chords, flat, and digit (1-5)
  *  - Offline Pinyin -> Hanzi sentence prediction & full-sentence Mandarin playback
  */
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
-import { PRESETS } from "../ui/body.ts";
+import { MandarinStream, sentencePlan } from "./prosody.ts";
+import { midiToHz, syncVoice, useVoice } from "./voice.ts";
 import { call } from "../wasm/chimera.ts";
 import {
   EXHALE_LABEL,
@@ -19,14 +20,11 @@ import {
   planUtterance,
   type BodyMix,
   type Gesture,
-  type Phrase,
-  type Segment,
   type Syllable,
 } from "../wasm/engine.ts";
-import type { BodyName } from "../worklet/protocol.ts";
-import { mergeAnnotatorLexicon } from "./hanziAnnotator.ts";
+import { annotatePracticeText, mergeAnnotatorLexicon } from "./hanziAnnotator.ts";
 import { LEGAL_SYLLABLES, type InitialKind, type InitialSpec } from "./layout.ts";
-import { resolveMandarinSyllable } from "./mandarinSyllable.ts";
+import { resolveMandarinSyllable, spokenPhrases } from "./mandarinSyllable.ts";
 import { predictor } from "./predictor.ts";
 import {
   QUANPIN_MAXIMAL,
@@ -120,14 +118,18 @@ export interface SpokenItem {
   pause?: boolean;
 }
 
-export const BODY_DEFAULT_MIDI: Record<BodyName, number> = {
-  male: 49, // ~138.6 Hz
-  female: 57, // 220 Hz
-  child: 62, // ~293.7 Hz
-};
-
-export function midiToHz(midi: number): number {
-  return 440 * 2 ** ((midi - 69) / 12);
+const stream = new MandarinStream();
+const audioTime = () => engine.ctx?.currentTime ?? performance.now() / 1000;
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let comparing = false;
+function stopSpeech(keepCadence = false) {
+  if (!keepCadence) stream.reset();
+  previewTimer = clearTimer(previewTimer);
+  engine.stopSpeech();
+  if (comparing) {
+    comparing = false;
+    syncVoice();
+  }
 }
 
 const MIN_SYLLABLE_MS = 115;
@@ -157,6 +159,7 @@ let invalidFlashTimer: ReturnType<typeof setTimeout> | null = null;
 let releasePhaseTimer: ReturnType<typeof setTimeout> | null = null;
 let sentenceTimer: ReturnType<typeof setTimeout> | null = null;
 let demoRunId = 0;
+let inputEpoch = 0;
 let lastPendingCancelAt = 0;
 
 let lexiconPromise: Promise<void> | null = null;
@@ -301,6 +304,10 @@ function scheduleCodaAndRelease(note: SoundingNote, body: BodyMix): void {
 
   const gs = planNoteOff(note.syl, note.midi, body);
   if (gs.length) {
+    if (useVoice.getState().connected) {
+      const end = Math.max(0, ...gs.filter(g => g.label !== EXHALE_LABEL).map(g => g.t1));
+      stream.protect(audioTime() + end);
+    }
     const tailTag = allocTagPair();
     engine.scheduleGestures(
       gs.map((g) => ({
@@ -331,11 +338,12 @@ function finishSoundingNow(): void {
   minHoldTimer = clearTimer(minHoldTimer);
   const s = sounding;
   if (!s) return;
-  const body = PRESETS[useXiaoheStore.getState().bodyName];
+  const body = useVoice.getState().body;
   scheduleCodaAndRelease(s, body);
 }
 
 function releasePendingPreview(pending: PendingInitial | null): void {
+  previewTimer = clearTimer(previewTimer);
   graceTimer = clearTimer(graceTimer);
   if (!pending) return;
   engine.release(pending.previewTag);
@@ -348,21 +356,6 @@ function appendHistory(item: Omit<SpokenItem, "id">): void {
   }));
 }
 
-function singleVowelPhrase(letter: string, tone: ToneNumber): Phrase {
-  const l = letter.toLowerCase();
-  const ipa = l === "a" ? "a" : l === "o" ? "u̠ɔ" : tone === 5 ? "ə" : "ɤ";
-  const segments: Segment[] = [
-    { ipa: "ʔ" },
-    { ipa, tone, stress: tone === 5 ? 0 : 1, wordEnd: true },
-  ];
-  return {
-    segments,
-    words: [`${l}${tone}`],
-    intonation: "statement",
-    pause: 0.25,
-  };
-}
-
 function speakTonedSyllable(
   pinyin: string,
   tone: ToneNumber,
@@ -371,6 +364,7 @@ function speakTonedSyllable(
   pending: PendingInitial | null,
   recordHistory = true,
   lockToneInHistory = true,
+  flat = false,
 ): void {
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
@@ -378,41 +372,43 @@ function speakTonedSyllable(
   releasePhaseTimer = clearTimer(releasePhaseTimer);
   sentenceTimer = clearTimer(sentenceTimer);
 
-  if (pending) engine.release(pending.previewTag);
+  releasePendingPreview(pending);
   if (sounding) {
     engine.release(sounding.tag);
     engine.release(sounding.tag + 1);
     sounding = null;
   }
   dropLiveExhales();
-  engine.stopSpeech();
+  const { voice, connected, body } = useVoice.getState();
+  const link = connected && recordHistory;
+  if (!link || !stream.remaining(audioTime())) stopSpeech(link);
 
   const st = useXiaoheStore.getState();
-  const body = PRESETS[st.bodyName];
   const syl = resolveMandarinSyllable(pinyin);
   const ipa = syl ? formatSyllableIpa(syl) : pinyin;
 
-  const phrases: Phrase[] =
-    pinyin === "a" || pinyin === "e" || pinyin === "o"
-      ? [singleVowelPhrase(pinyin, tone)]
-      : mandarinPhrases(`${pinyin}${tone}`);
+  const phrases = spokenPhrases(pinyin, tone);
 
   if (phrases.some((p) => p.segments.length)) {
-    const plan = planPhrases(phrases, {
-      body,
-      t0: -0.04,
-      f0: midiToHz(st.midi),
-      rate: 0.95,
-      intonation: "flat",
-    });
-    engine.schedule(plan);
+    let duration: number;
+    if (link) {
+      const next = stream.next(phrases, voice, audioTime(), pending, flat);
+      engine.schedule(next.plan, next.replace, next.lead);
+      duration = next.duration;
+    } else {
+      const plan = planPhrases(phrases, {
+        body, t0: -0.04, f0: midiToHz(voice.midi), rate: voice.rate, intonation: "flat",
+      });
+      engine.schedule(plan);
+      duration = plan.end;
+    }
     releasePhaseTimer = setTimeout(() => {
       useXiaoheStore.setState((s) =>
         s.phase === "vowel_holding" && !s.sentenceSpeaking
           ? { phase: "idle", activeSyllable: null }
           : s,
       );
-    }, Math.max(220, plan.end * 1000 + 80));
+    }, Math.max(160, duration * 1000 + 80));
   }
 
   useXiaoheStore.setState({
@@ -426,7 +422,7 @@ function speakTonedSyllable(
       ipa,
       keys: keysDisplay,
       keyCode: triggerKeyCode,
-      tone,
+      tone: flat ? undefined : tone,
       startedAt: performance.now(),
     },
   });
@@ -437,7 +433,7 @@ function speakTonedSyllable(
       ipa,
       keys: keysDisplay,
       tone: lockToneInHistory ? tone : undefined,
-      spokenTone: tone,
+      spokenTone: flat ? undefined : tone,
     });
     emitSyllableCommit({
       pinyin,
@@ -464,7 +460,7 @@ function launchSustainedSyllable(
   sentenceTimer = clearTimer(sentenceTimer);
 
   const st = useXiaoheStore.getState();
-  const body = PRESETS[st.bodyName];
+  const body = useVoice.getState().body;
   const syl = resolveMandarinSyllable(pinyin);
   if (!syl) return;
 
@@ -479,7 +475,7 @@ function launchSustainedSyllable(
     }
   }
 
-  if (pending) engine.release(pending.previewTag);
+  releasePendingPreview(pending);
   dropLiveExhales();
 
   const from = sounding;
@@ -489,17 +485,19 @@ function launchSustainedSyllable(
   }
 
   const tag = allocTagPair();
-  const gs = planNoteOn(syl, st.midi, {
+  const { midi } = useVoice.getState().voice;
+  const gs = planNoteOn(syl, midi, {
     body,
-    vibrato: st.vibrato,
+    vibrato: 0,
     tag,
     legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined,
   });
-  engine.scheduleGestures(gs);
+  const wait = useVoice.getState().connected ? stream.remaining(audioTime()) : 0;
+  engine.scheduleGestures(gs, 0.006 + wait);
 
   const ipa = formatSyllableIpa(syl);
-  const startedAt = performance.now();
-  sounding = { midi: st.midi, syl, tag, startedAt, keyCode: triggerKeyCode };
+  const startedAt = performance.now() + wait * 1000;
+  sounding = { midi, syl, tag, startedAt, keyCode: triggerKeyCode };
 
   useXiaoheStore.setState({
     pending: null,
@@ -585,13 +583,18 @@ function commitSyllableByToneMode(
     }
   }
 
-  launchSustainedSyllable(pinyin, keysDisplay, keyCode, pending, undefined, true);
+  if (st.mode === "typing" && useVoice.getState().connected) {
+    speakTonedSyllable(pinyin, 1, keysDisplay, keyCode, pending, true, false, true);
+  } else {
+    launchSustainedSyllable(pinyin, keysDisplay, keyCode, pending, undefined, true);
+  }
 }
 
-function flushAwaitingToneAsDefault(): void {
+function flushAwaitingToneAsDefault(play = false): void {
   const aw = useXiaoheStore.getState().awaitingTone;
   if (!aw) return;
   const tone = useXiaoheStore.getState().selectedTone || 1;
+  if (play) return speakTonedSyllable(aw.pinyin, tone, aw.keys, aw.keyCode, null);
   const syl = resolveMandarinSyllable(aw.pinyin);
   const ipa = syl ? formatSyllableIpa(syl) : aw.pinyin;
   appendHistory({ pinyin: aw.pinyin, ipa, keys: aw.keys, tone });
@@ -604,11 +607,6 @@ export interface XiaoheState {
   toneMode: ToneMode;
   toneBindings: ToneKeyBindings;
   selectedTone: ToneNumber;
-  bodyName: BodyName;
-  midi: number;
-  vibrato: number;
-  rate: number;
-  micBoost: boolean;
   started: boolean;
   lexiconLoaded: boolean;
   sentenceSpeaking: boolean;
@@ -629,11 +627,6 @@ export interface XiaoheState {
   setToneMode: (toneMode: ToneMode) => void;
   setToneBindings: (bindings: ToneKeyBindings) => void;
   setSelectedTone: (tone: ToneNumber) => void;
-  setBodyName: (name: BodyName) => void;
-  setMidi: (midi: number) => void;
-  setRate: (rate: number) => void;
-  setMicBoost: (on: boolean) => void;
-  setVibrato: (cents: number) => void;
   ensureStarted: () => Promise<void>;
   pickCandidate: (start: number, len: number, text: string) => void;
   setFocusSegment: (startIdx: number | null) => void;
@@ -646,11 +639,6 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
   toneMode: readPref<ToneMode>("chimera.talkkeys.toneMode.v3", "predict"),
   toneBindings: loadToneBindings(),
   selectedTone: 1,
-  bodyName: "male",
-  midi: BODY_DEFAULT_MIDI.male,
-  vibrato: 0,
-  rate: 0.95,
-  micBoost: readPref<boolean>("talkkeys.mic", true) !== false,
   started: false,
   lexiconLoaded: lexiconDone,
   sentenceSpeaking: false,
@@ -710,39 +698,6 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
     set({ selectedTone });
   },
 
-  setBodyName: (bodyName) => {
-    const midi = BODY_DEFAULT_MIDI[bodyName];
-    set({ bodyName, midi });
-    if (engine.running || get().started) {
-      engine.setBody(PRESETS[bodyName]);
-      engine.setSource({ f0: midiToHz(midi) });
-    }
-  },
-
-  setMidi: (midi) => {
-    set({ midi });
-    if (engine.running || get().started) {
-      engine.setSource({ f0: midiToHz(midi) });
-    }
-  },
-
-  setRate: (rate) => set({ rate }),
-
-  setMicBoost: (micBoost) => {
-    writePref("talkkeys.mic", micBoost);
-    set({ micBoost });
-    if (engine.running || get().started) {
-      engine.setMic(micBoost);
-    }
-  },
-
-  setVibrato: (vibrato) => {
-    set({ vibrato });
-    if (engine.running || get().started) {
-      engine.setSungVibrato(vibrato);
-    }
-  },
-
   ensureStarted: async () => {
     void ensureMandarinLexicon();
     if (engine.running) {
@@ -751,16 +706,7 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
     }
     try {
       await engine.start();
-      const st = get();
-      engine.setBody(PRESETS[st.bodyName]);
-      engine.setSource({
-        f0: midiToHz(st.midi),
-        glide: 0.03,
-        vibratoDepth: 0,
-        voiced: true,
-      });
-      engine.setSungVibrato(st.vibrato);
-      engine.setMic(st.micBoost);
+      syncVoice();
       set({ started: true, audioError: engine.error });
     } catch (err) {
       set({ audioError: err instanceof Error ? err.message : String(err) });
@@ -782,6 +728,7 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
         set({ quanpinBuffer: "", pending: null });
       }
     }
+    predictor.learn(get().history.slice(start, start + len), text);
     set((s) => {
       const next: Record<number, { len: number; text: string }> = {};
       for (const [kStr, ov] of Object.entries(s.overrides)) {
@@ -799,15 +746,19 @@ export const useXiaoheStore = create<XiaoheState>((set, get) => ({
 
   setFocusSegment: (startIdx) => set({ focusSegmentIdx: startIdx }),
 
-  clearHistory: () =>
+  clearHistory: () => {
+    panicSilence();
     set({
       history: [],
       overrides: {},
       focusSegmentIdx: null,
       awaitingTone: null,
       quanpinBuffer: "",
-    }),
+    });
+  },
 }));
+
+engine.onRebuilt(() => panicSilence());
 
 function setCodePressed(code: string, down: boolean): void {
   useXiaoheStore.setState((s) => {
@@ -854,17 +805,29 @@ function startInitialPreview(
   spec: InitialSpec,
 ): void {
   const st = useXiaoheStore.getState();
+  previewTimer = clearTimer(previewTimer);
   const previewTag = allocTagPair();
-  const body = PRESETS[st.bodyName];
+  const body = useVoice.getState().body;
   const { gestures, sounding: isSounding } = buildPreviewFromSpec(
     spec,
     st.mode,
     body,
-    st.midi,
+    useVoice.getState().voice.midi,
     previewTag,
   );
-  if (gestures.length) {
-    engine.scheduleGestures(gestures);
+  const wait = stream.remaining(audioTime());
+  const delayed = wait > 0 && useVoice.getState().connected;
+  if (!delayed && gestures.length) engine.scheduleGestures(gestures);
+  if (delayed && isSounding) {
+    // Keep a held consonant playable, but never layer its 30-second hold over a coda.
+    previewTimer = setTimeout(() => {
+      const p = useXiaoheStore.getState().pending;
+      if (p?.previewTag !== previewTag || !p.held) return;
+      engine.scheduleGestures(gestures);
+      useXiaoheStore.setState({
+        pending: { ...p, startedAt: performance.now(), sounding: true }, phase: "initial_sounding",
+      });
+    }, wait * 1000);
   }
   const pending: PendingInitial = {
     keyChar,
@@ -875,12 +838,12 @@ function startInitialPreview(
     previewTag,
     startedAt: performance.now(),
     held: true,
-    sounding: isSounding,
+    sounding: isSounding && !delayed,
   };
   useXiaoheStore.setState({
     pending,
     activeSyllable: null,
-    phase: isSounding ? "initial_sounding" : "initial_ready",
+    phase: pending.sounding ? "initial_sounding" : "initial_ready",
   });
 }
 
@@ -891,7 +854,7 @@ function handleQuanpinDown(
 ): void {
   const st = useXiaoheStore.getState();
   if (st.awaitingTone) {
-    flushAwaitingToneAsDefault();
+    flushAwaitingToneAsDefault(true);
   }
 
   let buf = useXiaoheStore.getState().quanpinBuffer;
@@ -924,7 +887,7 @@ function handleQuanpinDown(
     const p = useXiaoheStore.getState().pending;
     commitSyllableByToneMode(buf, buf.toUpperCase(), keyCode, p, mods);
     if (useXiaoheStore.getState().awaitingTone) {
-      flushAwaitingToneAsDefault();
+      flushAwaitingToneAsDefault(true);
     }
     buf = "";
     if (QUANPIN_PREFIXES.has(letter)) {
@@ -948,18 +911,24 @@ export async function handleLetterDown(
   mods: ToneModifiers = {},
 ): Promise<void> {
   demoRunId++;
+  const epoch = inputEpoch;
   setCodePressed(keyCode, true);
   await useXiaoheStore.getState().ensureStarted();
+  if (epoch !== inputEpoch) return;
 
   const st = useXiaoheStore.getState();
 
+  if (st.sentenceSpeaking || st.activeSyllable?.keyCode === "__candidate__") {
+    stopSpeech();
+    useXiaoheStore.setState({ sentenceSpeaking: false, activeSyllable: null });
+  }
   if (st.scheme === "quanpin") {
     handleQuanpinDown(letter, keyCode, mods);
     return;
   }
 
   if (st.awaitingTone) {
-    flushAwaitingToneAsDefault();
+    flushAwaitingToneAsDefault(true);
   }
 
   const cur = useXiaoheStore.getState();
@@ -989,7 +958,7 @@ export async function handleLetterDown(
 
   if (sounding) finishSoundingNow();
   dropLiveExhales();
-  engine.stopSpeech();
+  if (!useVoice.getState().connected || !stream.remaining(audioTime())) stopSpeech(useVoice.getState().connected);
 
   startInitialPreview(letter, keyCode, spec);
 }
@@ -1027,7 +996,7 @@ export function handleLetterUp(letter: string, keyCode: string): void {
     const note = sounding;
     const elapsed = performance.now() - note.startedAt;
     const remaining = Math.max(0, MIN_SYLLABLE_MS - elapsed);
-    const body = PRESETS[st.bodyName];
+    const body = useVoice.getState().body;
 
     minHoldTimer = clearTimer(minHoldTimer);
     if (remaining === 0) {
@@ -1035,7 +1004,7 @@ export function handleLetterUp(letter: string, keyCode: string): void {
     } else {
       minHoldTimer = setTimeout(() => {
         if (sounding?.tag === note.tag) {
-          scheduleCodaAndRelease(note, PRESETS[useXiaoheStore.getState().bodyName]);
+          scheduleCodaAndRelease(note, useVoice.getState().body);
         }
       }, remaining);
     }
@@ -1047,8 +1016,10 @@ export function handleLetterUp(letter: string, keyCode: string): void {
 export async function handleDigitDown(digit: ToneNumber): Promise<void> {
   demoRunId++;
   const code = `Digit${digit}`;
+  const epoch = inputEpoch;
   setCodePressed(code, true);
   await useXiaoheStore.getState().ensureStarted();
+  if (epoch !== inputEpoch) return;
   useXiaoheStore.getState().setSelectedTone(digit);
 
   const st = useXiaoheStore.getState();
@@ -1098,8 +1069,10 @@ export async function handleSpaceDown(
   mods: ToneModifiers = {},
 ): Promise<void> {
   demoRunId++;
+  const epoch = inputEpoch;
   setCodePressed("Space", true);
   await useXiaoheStore.getState().ensureStarted();
+  if (epoch !== inputEpoch) return;
   const st = useXiaoheStore.getState();
 
   if (st.awaitingTone) {
@@ -1131,6 +1104,7 @@ export async function handleSpaceDown(
   }
   staleTimer = clearTimer(staleTimer);
   finishSoundingNow();
+  if (useVoice.getState().connected && st.history.length && !st.history.at(-1)?.pause) stream.pause(audioTime());
 
   useXiaoheStore.setState((s) => ({
     pending: null,
@@ -1211,6 +1185,7 @@ export function handleBackspaceUp(): void {
 }
 
 export function panicSilence(): void {
+  inputEpoch++;
   demoRunId++;
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
@@ -1226,8 +1201,9 @@ export function panicSilence(): void {
     sounding = null;
   }
   dropLiveExhales();
-  engine.stopSpeech();
+  stopSpeech();
   useXiaoheStore.setState({
+    pressedCodes: {},
     pending: null,
     awaitingTone: null,
     quanpinBuffer: "",
@@ -1238,9 +1214,11 @@ export function panicSilence(): void {
 }
 
 export function releaseAllOnBlur(): void {
+  inputEpoch++;
   const st = useXiaoheStore.getState();
   if (st.pending) releasePendingPreview(st.pending);
   finishSoundingNow();
+  if (!st.sentenceSpeaking) stopSpeech();
   useXiaoheStore.setState({
     pending: null,
     pressedCodes: {},
@@ -1254,8 +1232,10 @@ export async function replaySyllable(
   keysDisplay = "",
   tone?: ToneNumber,
 ): Promise<void> {
-  demoRunId++;
+  const request = ++demoRunId;
   await useXiaoheStore.getState().ensureStarted();
+  if (request !== demoRunId) return;
+  stopSpeech();
   const st = useXiaoheStore.getState();
   if (st.pending) releasePendingPreview(st.pending);
 
@@ -1269,7 +1249,7 @@ export async function replaySyllable(
   minHoldTimer = clearTimer(minHoldTimer);
   minHoldTimer = setTimeout(() => {
     if (sounding && sounding.tag === capturedTag) {
-      scheduleCodaAndRelease(sounding, PRESETS[useXiaoheStore.getState().bodyName]);
+      scheduleCodaAndRelease(sounding, useVoice.getState().body);
     }
   }, 240);
 }
@@ -1279,9 +1259,10 @@ export async function speakCandidate(
   pinyins: string[] = [],
   tones: number[] = [],
 ): Promise<void> {
-  demoRunId++;
+  const request = ++demoRunId;
   await useXiaoheStore.getState().ensureStarted();
   await ensureMandarinLexicon();
+  if (request !== demoRunId) return;
 
   const st = useXiaoheStore.getState();
   if (st.pending) releasePendingPreview(st.pending);
@@ -1291,22 +1272,19 @@ export async function speakCandidate(
     sounding = null;
   }
   dropLiveExhales();
-  engine.stopSpeech();
+  stopSpeech();
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
   staleTimer = clearTimer(staleTimer);
   releasePhaseTimer = clearTimer(releasePhaseTimer);
   sentenceTimer = clearTimer(sentenceTimer);
 
-  const body = PRESETS[st.bodyName];
-  engine.setBody(body);
-  engine.setMic(st.micBoost);
+  const body = useVoice.getState().body;
 
   let phrases = mandarinPhrases(text);
   if (!phrases.some((p) => p.segments.length) && pinyins.length) {
-    if (pinyins.length === 1 && (pinyins[0] === "a" || pinyins[0] === "e" || pinyins[0] === "o")) {
-      const t = ((tones[0] ?? 1) as ToneNumber);
-      phrases = [singleVowelPhrase(pinyins[0], t)];
+    if (pinyins.length === 1) {
+      phrases = spokenPhrases(pinyins[0], tones[0] ?? 1);
     } else {
       const fallback = pinyins.map((p, idx) => `${p}${tones[idx] ?? 1}`).join("");
       phrases = mandarinPhrases(fallback);
@@ -1317,8 +1295,8 @@ export async function speakCandidate(
   const plan = planPhrases(phrases, {
     body,
     t0: -0.04,
-    f0: midiToHz(st.midi),
-    rate: st.rate,
+    f0: midiToHz(useVoice.getState().voice.midi),
+    rate: useVoice.getState().voice.rate,
     intonation: "flat",
   });
   engine.schedule(plan);
@@ -1351,9 +1329,10 @@ export async function speakCandidate(
 }
 
 export async function speakPredictedSentence(): Promise<string> {
-  demoRunId++;
+  const request = ++demoRunId;
   await useXiaoheStore.getState().ensureStarted();
   await ensureMandarinLexicon();
+  if (request !== demoRunId) return "";
 
   // Auto-commit any pending single syllable before speaking the full sentence
   const before = useXiaoheStore.getState();
@@ -1377,7 +1356,7 @@ export async function speakPredictedSentence(): Promise<string> {
     sounding = null;
   }
   dropLiveExhales();
-  engine.stopSpeech();
+  stopSpeech();
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
   staleTimer = clearTimer(staleTimer);
@@ -1386,10 +1365,6 @@ export async function speakPredictedSentence(): Promise<string> {
 
   const pred = predictor.predict(st.history, st.overrides, st.focusSegmentIdx);
   if (!pred.text) return "";
-
-  const body = PRESETS[st.bodyName];
-  engine.setBody(body);
-  engine.setMic(st.micBoost);
 
   let phrases = mandarinPhrases(pred.text);
   if (!phrases.some((p) => p.segments.length)) {
@@ -1402,12 +1377,7 @@ export async function speakPredictedSentence(): Promise<string> {
   }
   if (!phrases.some((p) => p.segments.length)) return pred.text;
 
-  const plan = planPhrases(phrases, {
-    body,
-    t0: 0,
-    f0: midiToHz(st.midi),
-    rate: st.rate,
-  });
+  const plan = sentencePlan(phrases, useVoice.getState().voice, pred.text, pred.segments.flatMap(s => s.tones));
   engine.schedule(plan);
 
   useXiaoheStore.setState({
@@ -1428,12 +1398,13 @@ export async function speakPredictedSentence(): Promise<string> {
   return pred.text;
 }
 
-export async function speakReferenceText(text: string): Promise<void> {
+export async function speakReferenceText(text: string, original = false): Promise<void> {
   const clean = text.trim();
   if (!clean) return;
-  demoRunId++;
+  const request = ++demoRunId;
   await useXiaoheStore.getState().ensureStarted();
   await ensureMandarinLexicon();
+  if (request !== demoRunId) return;
 
   const st = useXiaoheStore.getState();
   if (st.pending) releasePendingPreview(st.pending);
@@ -1443,26 +1414,26 @@ export async function speakReferenceText(text: string): Promise<void> {
     sounding = null;
   }
   dropLiveExhales();
-  engine.stopSpeech();
+  stopSpeech();
   minHoldTimer = clearTimer(minHoldTimer);
   graceTimer = clearTimer(graceTimer);
   staleTimer = clearTimer(staleTimer);
   releasePhaseTimer = clearTimer(releasePhaseTimer);
   sentenceTimer = clearTimer(sentenceTimer);
 
-  const body = PRESETS[st.bodyName];
-  engine.setBody(body);
-  engine.setMic(st.micBoost);
+  const body = useVoice.getState().body;
 
   const phrases = mandarinPhrases(clean);
   if (!phrases.some((p) => p.segments.length)) return;
 
-  const plan = planPhrases(phrases, {
-    body,
-    t0: 0,
-    f0: midiToHz(st.midi),
-    rate: st.rate,
-  });
+  const { voice } = useVoice.getState();
+  if (original) {
+    comparing = true;
+    engine.setOutput("classic");
+  }
+  const plan = original
+    ? planPhrases(phrases, { body, t0: 0, f0: midiToHz(voice.midi), rate: voice.rate })
+    : sentencePlan(phrases, voice, clean, annotatePracticeText(clean).filter(t => t.isPracticeable).map(t => t.tone));
   engine.schedule(plan);
 
   useXiaoheStore.setState({
@@ -1475,6 +1446,7 @@ export async function speakReferenceText(text: string): Promise<void> {
   });
 
   sentenceTimer = setTimeout(() => {
+    if (comparing) { comparing = false; syncVoice(); }
     useXiaoheStore.setState((s) =>
       s.sentenceSpeaking ? { sentenceSpeaking: false, phase: "idle" } : s,
     );
@@ -1482,6 +1454,7 @@ export async function speakReferenceText(text: string): Promise<void> {
 }
 
 export async function playDemoPhrase(items: { pinyin: string; keys: string; tone?: ToneNumber }[]): Promise<void> {
+  panicSilence();
   const runId = ++demoRunId;
   await useXiaoheStore.getState().ensureStarted();
   const st = useXiaoheStore.getState();
