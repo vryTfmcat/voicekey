@@ -17,7 +17,7 @@ export class Singer {
   private releaseTimer?: ReturnType<typeof setTimeout>;
   private tail?: number;
 
-  play(key: string, midi: number, syl: Syllable, legato: boolean, extend: boolean) {
+  play(key: string, midi: number, syl: Syllable, legato: boolean, extend: boolean, velocity = 96) {
     clearTimeout(this.releaseTimer);
     const { voice, body } = useVoice.getState();
     const from = this.current;
@@ -34,10 +34,17 @@ export class Singer {
     }
     this.serial += 2;
     const tag = this.serial;
-    engine.scheduleGestures(planNoteOn(syl, midi, {
+    const gestures = planNoteOn(syl, midi, {
       body, tag, vibrato: voice.vibrato,
       legatoFrom: legato && from ? { midi: from.midi, syl: from.syl } : undefined,
-    }));
+    });
+    // MIDI velocity shapes the pressure gesture. Keyboard and touch keep normal pressure.
+    if (velocity !== 96) {
+      for (const g of gestures) if (g.targets.breath !== undefined) {
+        g.targets.breath *= 0.55 + 0.45 * velocity / 96;
+      }
+    }
+    engine.scheduleGestures(gestures);
     this.current = { key, midi, syl, tag, start: performance.now() };
   }
 

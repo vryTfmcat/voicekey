@@ -33,6 +33,7 @@ function readSavedScheme(): InputSchemeId {
 }
 
 function readInitialTab(): Page {
+  if (window.location.hash === "#follow") return "follow";
   if (window.location.hash === "#play") return "play";
   if (window.location.hash === "#studio") return "studio";
   return window.location.hash === "#practice" ? "practice" : "keyboard";
@@ -121,7 +122,7 @@ function BootCoordinator() {
               打字练习
             </button>
             {(["play", "studio"] as const).map(page => (
-              <button key={page} className={activeTab === page ? "is-active" : ""}
+              <button key={page} className={activeTab === page || (activeTab === "follow" && page === "play") ? "is-active" : ""}
                 onClick={() => { setActiveTab(page); window.location.hash = page; }}>
                 {page === "play" ? "旋律演奏" : "声音工作台"}
               </button>

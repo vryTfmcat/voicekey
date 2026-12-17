@@ -152,3 +152,38 @@ test("note on, melisma, legato, note off and silence use the real voice engine",
   assert.ok(render(180) < 0.005);
   singer.stop();
 });
+
+test("all practice lyrics map to one singable syllable per note", async () => {
+  const { SONGS } = await import("../src/xiaohe/melody.ts");
+  for (const song of SONGS) {
+    const syllables = lyricsToSyllables(song.lyrics, "zh");
+    assert.equal(syllables.length, song.notes.length, song.title);
+    assert.deepEqual(syllables.map(s => s.text), [...song.lyrics]);
+  }
+});
+
+test("demo renders two pitches with a rest at the requested speed, then goes quiet", async () => {
+  const { previewSong } = await import("../src/xiaohe/songPreview.ts");
+  const { parseNumbers } = await import("../src/xiaohe/melody.ts");
+  const moves = [];
+  let tick;
+  globalThis.requestAnimationFrame = fn => { tick = fn; return 1; };
+  try {
+    previewSong(parseNumbers("1 0 5", 120), lyricsToSyllables("啦啦", "zh"), 0.75, (i, rest) => moves.push(rest ? "rest" : i));
+    const results = [];
+    for (let i = 0; i < 30; i++) {
+      const peak = render(100);
+      const step = tick;
+      tick = undefined;
+      step?.();
+      results.push({ peak, f0: frames.at(-1).f0 });
+    }
+    assert.ok(results[5].peak > 0.005 && Math.abs(results[5].f0 - midiToHz(60)) < 12);
+    assert.ok(results[12].peak < 0.005);
+    assert.ok(results[18].peak > 0.005 && Math.abs(results[18].f0 - midiToHz(67)) < 16);
+    assert.ok(results[29].peak < 0.005);
+    assert.deepEqual(moves, [0, "rest", 1, null]);
+  } finally {
+    delete globalThis.requestAnimationFrame;
+  }
+});

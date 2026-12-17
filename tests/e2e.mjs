@@ -290,7 +290,7 @@ try {
   }
   await go('旋律演奏');
   const lyrics = page.getByRole('textbox', { name: '歌词' });
-  await lyrics.fill('我爱你中国');
+  await lyrics.fill('晚风轻轻吹过山谷');
   await lyrics.press('Enter');
   await page.locator('.vk-lyrics button').nth(4).waitFor();
   await page.keyboard.down('a');
@@ -298,12 +298,12 @@ try {
   await page.keyboard.down('Shift');
   await page.keyboard.down('d');
   await page.waitForFunction(() => Math.abs(window.voiceF0 - 330) < 10);
-  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '我');
+  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '晚');
   await page.keyboard.up('a');
   await page.keyboard.up('Shift');
   await page.keyboard.down('f');
   await page.keyboard.up('d');
-  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '爱');
+  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '风');
   await page.keyboard.up('f');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
   await page.getByRole('button', { name: '实时双拼' }).click();
@@ -317,6 +317,105 @@ try {
   await page.keyboard.press('Escape');
   await page.keyboard.up('i');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
+
+  // Guided playing uses exact pitches. Wrong notes sound without advancing.
+  const clickTool = name => page.getByRole('button', { name, exact: true }).click();
+  await clickTool('歌曲跟练');
+  await page.waitForURL(url + '#follow');
+  const progress = page.getByLabel('跟练进度');
+  const position = () => progress.evaluate(el => el.value);
+  const target = () => page.locator('.vk-piano [data-target=true]').getAttribute('aria-label');
+  const song = page.getByLabel('选择歌曲或音轨');
+  assert.equal(await target(), 'C4');
+  await page.keyboard.press('s');
+  assert.equal(await position(), 0);
+  await page.getByText('刚才是 D4，再试一次').waitFor();
+  await page.locator('.vk-piano [data-target=true]').click();
+  assert.equal(await position(), 1);
+  assert.equal(await target(), 'D4');
+  await page.keyboard.type('sdgdsaa', { delay: 45 });
+  await page.getByText('跟练完成 · 正确率 89%').waitFor();
+  await clickTool('再练一次');
+  assert.equal(await position(), 0);
+  await song.selectOption({ label: '小星星' });
+  assert.equal(await progress.getAttribute('max'), '42');
+  await page.getByLabel('示范速度').selectOption('1.25');
+  await clickTool('播放示范');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 392) < 14);
+  await clickTool('停止示范');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  assert.equal(await position(), 0);
+  await page.locator('.vk-scoreline button').nth(3).click();
+  assert.equal(await position(), 3);
+  await page.keyboard.press('Backspace');
+  assert.equal(await position(), 2);
+  await clickTool('听当前音');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 392) < 14);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  assert.equal(await position(), 2);
+
+  await clickTool('导入旋律');
+  const upload = bytes => page.getByLabel('导入 MIDI 文件').setInputFiles({
+    name: '练习.mid', mimeType: 'audio/midi', buffer: Buffer.from(bytes),
+  });
+  await upload([0, 1, 2]);
+  await page.locator('.vk-import [role=alert]').waitFor();
+  await upload([
+    77,84,104,100, 0,0,0,6, 0,0, 0,1, 0,96,
+    77,84,114,107, 0,0,0,28, 0,144,60,88, 0,145,73,80,
+    96,128,60,0, 0,129,73,0, 0,145,55,80, 96,129,55,0, 0,255,47,0,
+  ]);
+  await page.getByLabel('跟练歌词').waitFor();
+  await song.selectOption({ label: '练习 · 音轨 1 · CH 2' });
+  await clickTool('配歌词');
+  await page.getByLabel('跟练歌词').fill('远山');
+  await clickTool('完成配词');
+  await song.selectOption({ label: '练习 · 音轨 1 · CH 1' });
+  await song.selectOption({ label: '练习 · 音轨 1 · CH 2' });
+  assert.equal(await page.locator('.vk-scoreline [aria-current=true] span').innerText(), '远');
+  assert.equal(await target(), 'C♯5');
+  await page.keyboard.press('w');
+  assert.equal(await target(), 'G3');
+  await page.keyboard.press('g');
+  await page.getByText('跟练完成 · 正确率 100%').waitFor();
+  await clickTool('导入旋律');
+  await page.getByLabel('数字简谱').fill("1 2 0 5-");
+  await clickTool('载入简谱');
+  await page.getByLabel('跟练歌词').fill('风吹过');
+  await clickTool('完成配词');
+  assert.equal(await page.locator('.vk-scoreline [aria-current=true] span').innerText(), '风');
+
+  // Use a virtual input for MIDI events and real AudioWorklet telemetry for their sound.
+  await page.evaluate(() => {
+    const port = Object.assign(new EventTarget(), {
+      state: 'connected', name: 'Virtual keyboard', id: 'test', open: async () => port, close: async () => port,
+    });
+    const access = Object.assign(new EventTarget(), { inputs: new Map([['test', port]]) });
+    Object.defineProperty(navigator, 'requestMIDIAccess', { configurable: true, value: async () => access });
+    window.sendMidi = (...data) => port.dispatchEvent(Object.assign(new Event('midimessage'), { data: Uint8Array.from(data) }));
+    window.unplug = () => { port.state = 'disconnected'; access.dispatchEvent(new Event('statechange')); };
+  });
+  await clickTool('连接 MIDI');
+  await page.getByLabel('MIDI 输入设备').waitFor();
+  await page.evaluate(() => { window.sendMidi(144, 60, 112); window.sendMidi(176, 64, 127); window.sendMidi(144, 60, 0); });
+  await page.waitForTimeout(340);
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 262) < 12);
+  assert.equal(await position(), 1);
+  await page.evaluate(() => window.sendMidi(176, 64, 0));
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  await page.evaluate(() => { window.sendMidi(144, 62, 90); window.sendMidi(128, 62, 0); window.sendMidi(144, 67, 90); });
+  await page.getByText('跟练完成 · 正确率 100%').waitFor();
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 392) < 14);
+  await clickTool('歌词演奏');
+  await page.evaluate(() => window.sendMidi(144, 65, 80));
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 349) < 14);
+  assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '晚');
+  await page.evaluate(() => window.unplug());
+  await page.getByText('等待 MIDI 设备').waitFor();
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  await clickTool('断开 MIDI');
+
   await go('实时发声');
   assert.equal(await page.locator('.xh-syllable-chip').count(), 2);
 
@@ -352,6 +451,16 @@ try {
   await page.keyboard.up('a');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
   assert.equal(await page.getByLabel('输出效果').inputValue(), 'clear');
+  await page.goto(url + 'index.html#follow');
+  await page.reload();
+  await page.locator('.vk-scoreline span', { hasText: '晚' }).first().waitFor();
+  await page.keyboard.press('a');
+  await page.waitForFunction(() => window.voiceLevel > 0.001);
+  assert.equal(await position(), 1);
+  await clickTool('播放示范');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 294) < 12);
+  await go('声音工作台');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
   assert.deepEqual(errors, []);
   console.log('E2E OK');
 } finally {

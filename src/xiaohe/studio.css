@@ -170,3 +170,92 @@
   .vk-play .vk-lyrics { min-height: 64px; padding: 1px; }
   .vk-piano { height: clamp(160px, 27vh, 235px); }
 }
+
+.vk-midi, .vk-lesson-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.vk-midi select { max-width: min(34vw, 205px); }
+.vk-midi small { max-width: 300px; }
+.vk-song-tools > select { flex: 1; min-width: 132px; max-width: 100%; }
+.vk-song-tools button, .vk-transport select { padding-inline: 10px; }
+.vk-transport { margin-left: auto; }
+.vk-import {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 16px;
+  gap: 20px;
+  background: #091523;
+  border: 1px dashed #335671;
+  border-radius: 9px;
+}
+.vk-import > div { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.vk-import input[type=file] { display: block; margin-top: 14px; max-width: 100%; color: var(--muted); }
+.vk-import input::file-selector-button, .vk-import input[type=number] {
+  padding: 6px 8px;
+  border: 1px solid #335671;
+  color: var(--blue-soft);
+  background: #112c42;
+  border-radius: 6px;
+}
+.vk-import input[type=number] { width: 72px; margin-left: auto; }
+.vk-import input::file-selector-button { margin-right: 8px; cursor: pointer; }
+.vk-import [role=alert], .vk-miss { color: #ff9b8f; }
+.vk-import [role=alert] { grid-column: 1 / -1; }
+.vk-lesson-head { justify-content: space-between; min-height: 38px; }
+.vk-lesson-head strong { color: var(--ink); font-size: 19px; font-weight: 600; }
+.vk-lesson-head kbd {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 36px;
+  color: #291c07;
+  background: var(--amber);
+  border-radius: 6px;
+  box-shadow: 0 3px #94661f;
+  font: 700 23px/1 system-ui, sans-serif;
+}
+.vk-score progress {
+  width: 100%;
+  appearance: none;
+  height: 4px;
+  background: #233e52;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.vk-score progress::-webkit-progress-bar { background: #233e52; }
+.vk-score progress::-webkit-progress-value { background: var(--green); }
+.vk-score progress::-moz-progress-bar { background: var(--green); }
+.vk-scoreline { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 8px; }
+.vk-scoreline button {
+  display: grid;
+  justify-items: center;
+  min-width: 0;
+  gap: 2px;
+  padding: 6px 4px;
+  color: var(--blue-soft);
+}
+.vk-scoreline b { font-size: 21px; line-height: 1.15; }
+.vk-scoreline span { font-size: 16px; overflow: hidden; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; }
+.vk-scoreline i { height: 3px; border-radius: 2px; background: currentColor; opacity: .7; margin-top: 3px; }
+.vk-scoreline [data-past=true] { color: var(--green); background: #0b2426; border-color: #235552; }
+.vk-scoreline [aria-current=true] { color: var(--amber); border-color: currentColor; background: #332919; }
+.vk-scoreline [aria-current=true] small { color: inherit; }
+.vk-piano button[data-target=true]:not([aria-pressed=true]) {
+  color: #291c07;
+  background: linear-gradient(#ae7623, #ffeac1 27%, #ffca67 91%, #e4a544);
+  box-shadow: inset 0 -5px #956419, 0 3px 5px #08142444;
+}
+.vk-play[data-follow=true] .vk-piano { height: clamp(149px, 23vh, 250px); }
+@media (max-width: 700px) {
+  .vk-import { grid-template-columns: minmax(0, 1fr); padding: 10px; }
+  .vk-scoreline { gap: 3px; }
+  .vk-scoreline button { padding: 5px 0; }
+  .vk-scoreline small { font-size: 11px; }
+  .vk-scoreline b { font-size: 17px; }
+  .vk-transport { margin: 0; }
+  .vk-play .vk-row, .vk-play .vk-panel, .vk-play .vk-title { gap: 7px; }
+  .vk-play .vk-row button, .vk-play .vk-midi button, .vk-play select { padding: 7px; }
+  .vk-play .vk-panel { padding: 10px; }
+  .vk-play .vk-lesson-head strong { font-size: 16px; }
+  .vk-lesson-head { gap: 4px; }
+  .vk-piano span { font-size: 11px; }
+}

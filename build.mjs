@@ -115,6 +115,9 @@ if (process.argv.includes('--pack')) {
     '- 连打时建议开启「智能连读」，可在「声音工作台」调整语速、气声和外放效果',
     '- 「旋律演奏」输入歌词后按 Enter，A S D F G H J K 弹白键，W E T Y U 弹黑键，Shift 换音不换字',
     '- 「实时双拼」用数字 1–8 选音，按住韵母持续歌唱',
+    '- 「歌曲跟练」选《晚风》，按 A S D G D S A A 逐字唱。点击音符可从该处重练，Home 从头练',
+    '- 「导入旋律」可读本机 MIDI 文件或 C 调数字简谱，配词后可跟练或听示范。离开演奏页后清除',
+    '- 外接琴请点「连接 MIDI」并允许设备访问，电脑键盘与文件导入无需此权限',
     '',
   ].join('\r\n');
   writeFileSync(join(bundleDir, 'README.md'), note);

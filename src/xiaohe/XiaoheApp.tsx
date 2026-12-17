@@ -58,11 +58,11 @@ import { Performance } from "./Performance.tsx";
 import "./studio.css";
 import { TractCanvas } from "./TractCanvas.tsx";
 
-export type Page = "keyboard" | "practice" | "studio" | "play";
+export type Page = "keyboard" | "practice" | "studio" | "play" | "follow";
 
 function pageFromHash(): Page {
   const hash = window.location.hash.slice(1);
-  return hash === "practice" || hash === "studio" || hash === "play" ? hash : "keyboard";
+  return hash === "practice" || hash === "studio" || hash === "play" || hash === "follow" ? hash : "keyboard";
 }
 
 export interface XiaoheAppProps {
@@ -378,7 +378,7 @@ export function XiaoheApp({
   const toneMeta = toneModes.find((x) => x.id === toneMode)!;
 
   useEffect(() => {
-    if (activeTab === "play") return;
+    if (activeTab === "play" || activeTab === "follow") return;
     if (activeTab === "studio") {
       const escape = (e: KeyboardEvent) => { if (e.code === "Escape") panicSilence(); };
       window.addEventListener("keydown", escape);
@@ -630,7 +630,7 @@ export function XiaoheApp({
             >
               打字练习
             </button>
-            <button type="button" className={activeTab === "play" ? "is-active" : ""}
+            <button type="button" className={activeTab === "play" || activeTab === "follow" ? "is-active" : ""}
               onClick={e => { e.currentTarget.blur(); switchTab("play"); }}>旋律演奏</button>
             <button type="button" className={activeTab === "studio" ? "is-active" : ""}
               onClick={e => { e.currentTarget.blur(); switchTab("studio"); }}>声音工作台</button>
@@ -806,7 +806,9 @@ export function XiaoheApp({
 
       {audioError && <div className="xh-error">音频启动提示：{audioError}</div>}
 
-      {activeTab === "play" ? <Performance stopRef={stopRef} sentence={prediction.text}/> :
+      {activeTab === "play" || activeTab === "follow" ?
+        <Performance stopRef={stopRef} sentence={prediction.text} following={activeTab === "follow"}
+          onFollow={on => switchTab(on ? "follow" : "play")}/> :
         activeTab === "studio" ? <Studio sentence={prediction.text}/> : activeTab === "practice" ? (
         <PracticePanel
           scheme={scheme}
