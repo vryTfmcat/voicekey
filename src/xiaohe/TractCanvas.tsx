@@ -59,7 +59,7 @@ function currentMouthWord(): MouthWord | null {
   return null;
 }
 
-export function TractCanvas({ getMouthWord }: { getMouthWord?: () => MouthWord | null } = {}) {
+export function TractCanvas({ getMouthWord, focused = false }: { focused?: boolean; getMouthWord?: () => MouthWord | null } = {}) {
   const body = useVoice(s => s.body);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -95,7 +95,7 @@ export function TractCanvas({ getMouthWord }: { getMouthWord?: () => MouthWord |
       h = b.height;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      renderer.resize(w, h);
+      renderer.resize(w, h, focused);
     };
 
     const ro = new ResizeObserver(fit);
@@ -154,9 +154,9 @@ export function TractCanvas({ getMouthWord }: { getMouthWord?: () => MouthWord |
           drag: null,
           showHandles: false,
           dt,
-          formants,
-          slots,
-          info,
+          formants: focused ? [] : formants,
+          slots: focused ? [] : slots,
+          info: focused ? [] : info,
         });
 
         mouthOverlay(ctx, renderer, m, frame, artic, { w, h, dt });
@@ -170,7 +170,7 @@ export function TractCanvas({ getMouthWord }: { getMouthWord?: () => MouthWord |
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, []);
+  }, [focused]);
 
   return (
     <div ref={wrapRef} className="tract-canvas-wrap">

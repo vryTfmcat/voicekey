@@ -115,6 +115,8 @@ function BootCoordinator() {
             >
               打字练习
             </button>
+            <button type="button" className={activeTab.startsWith("learn") ? "is-active" : ""}
+              onClick={() => { setActiveTab("learn"); window.location.hash = "learn"; }}>声音学习</button>
             {(["play", "studio"] as const).map(page => (
               <button key={page} className={activeTab === page || (isInstrument(activeTab) && page === "play") ? "is-active" : ""}
                 onClick={() => { setActiveTab(page); window.location.hash = page; }}>

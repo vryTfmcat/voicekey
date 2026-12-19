@@ -112,7 +112,7 @@ export class EnglishG2P {
 }
 
 /** Fetch a gzipped text file (servers differ: some send Content-Encoding: gzip, already inflated). */
-async function fetchGzText(url: string): Promise<string> {
+export async function fetchGzText(url: string): Promise<string> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${url}: ${res.status}`);
   const bytes = new Uint8Array(await res.arrayBuffer());

@@ -1,6 +1,6 @@
 {
   "name": "voicekey",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "语键 VoiceKey — 基于双拼/全拼与物理声道合成的离线中文发声键盘",
   "license": "MIT",
@@ -11,12 +11,13 @@
     "typecheck": "tsc --noEmit",
     "test:server": "node --test tests/server.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
-    "test:audio": "node --experimental-transform-types --test tests/audio.test.mjs tests/melody.test.mjs"
+    "test:audio": "node --experimental-transform-types --test tests/audio.test.mjs tests/melody.test.mjs tests/learning.test.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "three": "^0.186.1",
+    "to-jyutping": "3.1.1",
     "wanakana": "5.3.1",
     "zustand": "5.0.16"
   },

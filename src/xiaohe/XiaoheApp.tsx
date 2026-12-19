@@ -3,7 +3,7 @@
  * candidate selection, tone modes (predict / flat / modifier / digit 1-5),
  * tone-annotated typing practice, and whole-sentence playback.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BodyName } from "../worklet/protocol.ts";
 import {
   ensureMandarinLexicon,
@@ -59,6 +59,8 @@ import "./studio.css";
 import { TractCanvas } from "./TractCanvas.tsx";
 
 import { isInstrument, pageFromHash, type Page } from "./pages.ts";
+
+const Learning = lazy(() => import("./learn/Learning.tsx"));
 
 export interface XiaoheAppProps {
   initialPickedScheme?: InputSchemeId | null;
@@ -373,7 +375,7 @@ export function XiaoheApp({
   const toneMeta = toneModes.find((x) => x.id === toneMode)!;
 
   useEffect(() => {
-    if (isInstrument(activeTab)) return;
+    if (isInstrument(activeTab) || activeTab.startsWith("learn")) return;
     if (activeTab === "studio") {
       const escape = (e: KeyboardEvent) => { if (e.code === "Escape") panicSilence(); };
       window.addEventListener("keydown", escape);
@@ -625,6 +627,8 @@ export function XiaoheApp({
             >
               打字练习
             </button>
+            <button type="button" className={activeTab.startsWith("learn") ? "is-active" : ""}
+              onClick={e => { e.currentTarget.blur(); switchTab("learn"); }}>声音学习</button>
             <button type="button" className={isInstrument(activeTab) ? "is-active" : ""}
               onClick={e => { e.currentTarget.blur(); switchTab("play"); }}>旋律演奏</button>
             <button type="button" className={activeTab === "studio" ? "is-active" : ""}
@@ -801,7 +805,11 @@ export function XiaoheApp({
 
       {audioError && <div className="xh-error">音频启动提示：{audioError}</div>}
 
-      {isInstrument(activeTab) ?
+      {activeTab === "learn" || activeTab === "learn-rules" ?
+        <Suspense fallback={<main>正在加载声音学习…</main>}>
+          <Learning stopRef={stopRef} rules={activeTab === "learn-rules"}
+            openRules={show => switchTab(show ? "learn-rules" : "learn")}/>
+        </Suspense> : isInstrument(activeTab) ?
         <Performance stopRef={stopRef} sentence={prediction.text} mode={activeTab} onMode={switchTab}/> :
         activeTab === "studio" ? <Studio sentence={prediction.text}/> : activeTab === "practice" ? (
         <PracticePanel
