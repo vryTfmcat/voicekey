@@ -22,13 +22,57 @@ export const BLACK_KEYS = [1, 3, 6, 8, 10];
 const names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const pitchName = (midi: number) => names[midi % 12] + (Math.floor(midi / 12) - 1);
 
-/** Keep the preferred C-to-C span when possible, including its upper C. */
-export function keyboardBase(midi: number, preferred: number) {
-  return midi >= preferred && midi <= preferred + 12 ? preferred : Math.floor(midi / 12) * 12;
+export const layouts = { classic: "经典单排", piano: "双排钢琴", scale: "三排音阶" };
+export type Layout = keyof typeof layouts;
+
+interface KeyRow {
+  offset: number;
+  // Labels ordered by semitone for piano rows and by scale degree for diatonic rows.
+  labels: string;
 }
 
-export function hint(midi: number, preferred: number) {
-  return PIANO_KEYS[midi - keyboardBase(midi, preferred)];
+export const keyRows: Record<Layout, KeyRow[]> = {
+  classic: [{ offset: 0, labels: PIANO_KEYS }],
+  piano: [{ offset: 12, labels: "Q2W3ER5T6Y7UI" }, { offset: 0, labels: "ZSXDCVGBHNJM," }],
+  scale: [
+    { offset: 24, labels: "QWERTYUI" },
+    { offset: 12, labels: "ASDFGHJK" },
+    { offset: 0, labels: "ZXCVBNM," },
+  ],
+};
+
+export function layoutStart(preferred: number, layout: Layout) {
+  return layout === "classic" ? preferred : preferred - 12;
+}
+
+/** Only shift the whole keyboard when the next note falls outside its visible range. */
+export function keyboardBase(midi: number, preferred: number, layout: Layout = "classic") {
+  const low = layoutStart(preferred, layout);
+  const high = low + 12 * keyRows[layout].length;
+  if (midi < low) return low - 12 * Math.ceil((low - midi) / 12);
+  if (midi > high && layout === "classic") return Math.floor(midi / 12) * 12;
+  if (midi > high) return low + 12 * Math.ceil((midi - high) / 12);
+  return low;
+}
+
+export function pitchOffset(code: string, layout: Layout, raised = false): number | undefined {
+  if (layout === "classic" && /^Digit[1-8]$/.test(code)) return WHITE_KEYS[Number(code.slice(5)) - 1];
+  const key = code === "Comma" ? "," : /^(Key[A-Z]|Digit\d)$/.test(code) ? code.at(-1) : undefined;
+  if (!key) return;
+  for (const { offset, labels } of keyRows[layout]) {
+    const i = labels.indexOf(key);
+    if (i !== -1) return offset + (layout === "scale" ? WHITE_KEYS[i] + Number(raised) : i);
+  }
+}
+
+// Each shared C has two valid keys. Prefer the start of the higher row for hints.
+export function hint(midi: number, preferred: number, layout: Layout = "classic") {
+  const distance = midi - keyboardBase(midi, preferred, layout);
+  const row = keyRows[layout].find(r => r.offset <= distance)!;
+  const semitone = distance - row.offset;
+  if (layout !== "scale") return row.labels[semitone];
+  const sharp = BLACK_KEYS.includes(semitone);
+  return (sharp ? "空格+" : "") + row.labels[WHITE_KEYS.indexOf(semitone - Number(sharp))];
 }
 
 const scale = [0, 2, 4, 5, 7, 9, 11];

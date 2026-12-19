@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hint, keyboardBase, parseNumbers, pitchName, SONGS } from "../src/xiaohe/melody.ts";
+import { keyRows, layoutStart, pitchOffset, hint, keyboardBase, parseNumbers, pitchName, SONGS } from "../src/xiaohe/melody.ts";
 import { readMidi, MAX_MIDI_BYTES } from "../src/xiaohe/midiFile.ts";
 
 test("numbered notation keeps time, register, accidentals and rests", () => {
@@ -60,5 +60,41 @@ test("reject incomplete, unsupported, oversized and drum-only files", () => {
   for (const bytes of [new Uint8Array(MAX_MIDI_BYTES + 1), file.with(9, 2), file.with(12, 128),
     smf([0,153,60,90, 96,60,0]), smf([0,60,0]), smf([255,255,255,255,2]), smf([0,144,128,0])]) {
     assert.throws(() => readMidi(bytes, "bad.mid"));
+  }
+});
+
+test("keyboard layouts map every MIDI prompt back to the exact target", () => {
+  const code = key => key === "," ? "Comma" : /\d/.test(key) ? "Digit" + key : "Key" + key;
+  for (const layout of ["classic", "piano", "scale"]) {
+    for (let midi = 0; midi <= 127; midi++) {
+      const prompt = hint(midi, 60, layout);
+      const key = prompt.at(-1);
+      const offset = pitchOffset(code(key), layout, prompt.startsWith("空格+"));
+      assert.equal(keyboardBase(midi, 60, layout) + offset, midi, layout + " " + prompt);
+    }
+    assert.equal(pitchOffset("KeyP", layout), undefined);
+    assert.equal(pitchOffset("Numpad2", layout), undefined);
+  }
+  assert.equal(hint(60, 60, "piano"), "Q");
+  assert.equal(hint(60, 60, "scale"), "A");
+  assert.equal(hint(73, 60, "scale"), "空格+Q");
+  assert.equal(hint(67, 60, "scale"), "G");
+  assert.equal(hint(84, 60, "scale"), "I");
+  assert.equal(pitchOffset("Digit2", "classic"), 2);
+  assert.equal(pitchOffset("Digit2", "piano"), 13);
+  assert.equal(pitchOffset("Digit2", "scale"), undefined);
+  assert.equal(pitchOffset("Comma", "piano"), pitchOffset("KeyQ", "piano"));
+  assert.equal(pitchOffset("KeyK", "scale"), pitchOffset("KeyQ", "scale"));
+  assert.equal(pitchOffset("Comma", "scale"), pitchOffset("KeyA", "scale"));
+  assert.equal(layoutStart(60, "classic"), 60);
+  for (const layout of ["piano","scale"]) {
+    assert.equal(layoutStart(60, layout), 48);
+    const keys = keyRows[layout].flatMap(row => [...row.labels]);
+    assert.equal(new Set(keys).size, keys.length);
+    const offsets = keys.map(k => pitchOffset(code(k),layout));
+    assert.equal(new Set(offsets).size, layout === "scale" ? 22 : 25);
+    if (layout === "scale") {
+      for (const k of keys) assert.equal(pitchOffset(code(k),layout,true), pitchOffset(code(k),layout)+1);
+    } else assert.deepEqual([...new Set(offsets)].sort((a,b)=>a-b), Array.from({length:25},(_,i)=>i));
   }
 });

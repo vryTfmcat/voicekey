@@ -337,6 +337,43 @@ try {
   assert.equal(await page.locator('.vk-lyrics [aria-current=true]').innerText(), '风');
   await page.keyboard.up('f');
   await page.waitForFunction(() => window.voiceLevel < 0.001);
+  // Both extended layouts use real pitch, preserve the lyric cursor and release on switch.
+  const chooseLayout = name => page.getByRole('group', {name:'演奏键位'}).getByRole('button', {name}).click();
+  const assertPitch = async (key, hz) => {
+    await page.keyboard.down(key);
+    await page.waitForFunction(expected => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 / expected - 1) < 0.05, hz);
+    await page.keyboard.up(key);
+    await page.waitForFunction(() => window.voiceLevel < 0.001);
+  };
+  await chooseLayout('双排钢琴');
+  assert.equal(await page.locator('.vk-piano').count(), 2);
+  await assertPitch('z', 131);
+  await assertPitch('Digit2', 277);
+  await assertPitch(',', 262);
+  await page.keyboard.down('i');
+  await page.waitForFunction(() => window.voiceLevel > 0.001 && Math.abs(window.voiceF0 - 523) < 23);
+  await chooseLayout('三排音阶');
+  await page.keyboard.up('i');
+  await page.waitForFunction(() => window.voiceLevel < 0.001);
+  assert.equal(await page.locator('.vk-piano').count(), 3);
+  const currentLyric = () => page.locator('.vk-lyrics [aria-current=true]').innerText();
+  const lyricBeforeShift = await currentLyric();
+  await page.keyboard.down('Space');
+  await assertPitch('a', 277);
+  await page.keyboard.up('Space');
+  assert.notEqual(await currentLyric(), lyricBeforeShift);
+  const afterSharp = await currentLyric();
+  await page.keyboard.down('Shift');
+  await assertPitch('q', 523);
+  await page.keyboard.up('Shift');
+  assert.equal(await currentLyric(), afterSharp);
+  await assertPitch('i', 1047);
+  await page.getByRole('button', { name:'实时双拼' }).click();
+  assert.equal(await page.locator('.vk-piano').count(), 1);
+  await page.getByRole('button', { name:'歌词演奏' }).click();
+  assert.equal(await page.locator('.vk-piano').count(), 3);
+  await chooseLayout('经典单排');
+
   const language = page.getByLabel('演唱语言');
   for (const [code, first] of [['en', 'Hel'], ['ko', '안'], ['ja', 'あ']]) {
     await language.selectOption(code);
@@ -438,6 +475,36 @@ try {
   assert.equal(await target(), 'G3');
   await page.keyboard.press('g');
   await page.getByText('跟练完成 · 正确率 100%').waitFor();
+  // C-sharp 5 and G3 are the two notes in the imported second channel.
+  await clickTool('再练一次');
+  await chooseLayout('双排钢琴');
+  const playHint = () => page.locator('.vk-lesson-head kbd').innerText();
+  assert.equal(await playHint(), '2');
+  assert.equal(await target(), 'C♯5');
+  await page.keyboard.press('Digit2');
+  assert.equal(await position(), 1);
+  assert.equal(await playHint(), 'B');
+  await chooseLayout('三排音阶');
+  assert.equal(await position(), 1);
+  await page.keyboard.press('b');
+  await page.getByText('跟练完成 · 正确率 100%').waitFor();
+  await clickTool('再练一次');
+  assert.equal(await playHint(), '空格+Q');
+  await page.keyboard.press('q');
+  assert.equal(await position(), 0);
+  await page.keyboard.down('Space');
+  assert.equal(await target(), 'C♯5');
+  await page.keyboard.press('q');
+  await page.keyboard.up('Space');
+  assert.equal(await position(), 1);
+  await page.keyboard.press('Home');
+  await clickTool('♯ 升半音');
+  await page.locator('.vk-keybed [data-target=true]').click();
+  assert.equal(await target(), 'G3');
+  await page.locator('.vk-keybed [data-target=true]').click();
+  await page.getByText('跟练完成 · 正确率 100%').waitFor();
+  await chooseLayout('经典单排');
+
   await clickTool('导入旋律');
   await page.getByLabel('数字简谱').fill("1 2 0 5-");
   await clickTool('载入简谱');
@@ -579,6 +646,10 @@ try {
   const offlineHeadBox = await page.locator('.vk-head-stage canvas').boundingBox();
   assert.ok(offlineHeadBox && offlineHeadBox.width > 150 && offlineHeadBox.height > 150);
   await page.locator('.vk-piano').waitFor();
+  await chooseLayout('双排钢琴');
+  await page.reload();
+  await page.locator('.vk-keybed[data-layout=piano]').waitFor();
+  await chooseLayout('经典单排');
   await page.locator('.vk-lyrics button').first().waitFor();
   await page.keyboard.down('a');
   await page.waitForFunction(() => window.voiceLevel > 0.001);

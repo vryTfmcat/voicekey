@@ -16,12 +16,20 @@ import { beatKeys, useTractInstrument } from "./tractInstrument.ts";
 import { AnimalStage, AnimalControls, BeatControls, HumControls, SpeciesSelect } from "./Airways.tsx";
 import type { InstrumentMode } from "./pages.ts";
 import { MidiInput } from "./MidiInput.tsx";
-import { BLACK_KEYS as blacks, DEFAULT_LYRICS, keyboardBase, PIANO_KEYS as keys, pitchName, WHITE_KEYS as white } from "./melody.ts";
+import { BLACK_KEYS, DEFAULT_LYRICS, keyboardBase, keyRows, layoutStart, layouts, hint, pitchName, pitchOffset, type Layout } from "./melody.ts";
+import { PitchKeyboard } from "./PitchKeyboard.tsx";
 
 const TractCanvas3D = lazy(() => import("./TractCanvas3D.tsx").then(m => ({ default: m.TractCanvas3D })));
 
 const storageKey = (lang: SingingLanguage) => lang === "zh" ? "voicekey.lyrics" : "voicekey.lyrics." + lang;
-const positions = [1, 2, 4, 5, 6];
+const layoutKey = "voicekey.play.layout";
+function savedLayout(): Layout {
+  try {
+    const value = localStorage.getItem(layoutKey);
+    if (value === "piano" || value === "scale") return value;
+  } catch { /* storage unavailable */ }
+  return "classic";
+}
 
 interface Props {
   stopRef: RefObject<(() => void) | null>;
@@ -39,6 +47,13 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
   const [scheme, setScheme] = useState<ShuangpinSchemeId>(mainScheme === "quanpin" ? "xiaohe" : mainScheme);
   const [isLive, setLive] = useState(false);
   const live = mode === "play" && isLive;
+  const [selectedLayout, setLayout] = useState(savedLayout);
+  const canChoose = following || (mode === "play" && !live);
+  const layout = canChoose ? selectedLayout : "classic";
+  const [strikeRaised, setStrikeRaised] = useState(false);
+  const [space, setSpace] = useState(false);
+  const [sharpTap, setSharpTap] = useState(false);
+  const raised = layout === "scale" && (space || sharpTap);
   const lesson = useLesson(ready);
   const { stopDemo } = lesson;
   const [language, setLanguage] = useState<SingingLanguage>("zh");
@@ -80,7 +95,9 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
   demoWordRef.current = demo && !lesson.resting && lesson.syllables.length
     ? { key: "demo:" + lesson.shown, text: lesson.syllables[lesson.shown % lesson.syllables.length].text }
     : null;
-  const base = following ? keyboardBase(target ?? note, preferred) : preferred;
+  const base = following ? keyboardBase(target ?? note, preferred, layout) : layoutStart(preferred, layout);
+  const prompt = !demo && target !== undefined ? hint(target, preferred, layout) : "";
+  const high = base + 12 * keyRows[layout].length;
   const lit = effect ? model.active : demo ? (lesson.resting ? null : target) : active;
   const shown = lit ?? target ?? (effect ? preferred : note);
   const getMouthWord = useCallback(() => demoWordRef.current ?? sungWordRef.current, []);
@@ -89,6 +106,8 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
     setHead3d(false);
   }, []);
   const stop = useCallback(() => {
+    setSpace(false);
+    setSharpTap(false);
     stopDemo();
     stopModel();
     playing.current = null;
@@ -147,6 +166,11 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
   }
 
   function down(key: string, pitch: number, shift: boolean, velocity = 96) {
+    if (layout === "scale") {
+      const midi = key.startsWith("midi-");
+      setStrikeRaised(midi ? BLACK_KEYS.includes(pitch % 12) : raised);
+      if (!midi) setSharpTap(false);
+    }
     if (effect) { model.down(key, pitch, velocity); return; }
     if (following) {
       if (demo) stop();
@@ -196,14 +220,17 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
         else model.strike(beatKeys.indexOf(e.code.slice(5)));
         return;
       }
-      const pitch = /^Digit[1-8]$/.test(e.code) ? white[Number(e.code.slice(5)) - 1]
-        : !live && /^Key[A-Z]$/.test(e.code) ? keys.indexOf(e.code.slice(3)) : -1;
+      if (layout === "scale" && e.code === "Space") {
+        e.preventDefault();
+        if (!e.repeat) setSpace(true);
+        return;
+      }
+      const pitch = live && !/^Digit[1-8]$/.test(e.code) ? undefined : pitchOffset(e.code, layout, raised);
       const letter = live && codeToSchemeKey(e.code, scheme);
-      if (effect && pitch < 0) return;
-      if (pitch < 0 && !letter && !["Home", "Backspace"].includes(e.code)) return;
+      if (pitch === undefined && (effect || (!letter && !["Home", "Backspace"].includes(e.code)))) return;
       e.preventDefault();
       if (e.repeat) return;
-      if (pitch >= 0) down(e.code, base + pitch, e.shiftKey);
+      if (pitch !== undefined) down(e.code, base + pitch, e.shiftKey);
       else if (following) {
         stop();
         lesson.seek(e.code === "Home" ? 0 : lesson.progress.index - 1);
@@ -218,7 +245,10 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
       else if (live) { setInitial(""); setError(""); }
       else seek(Math.max(0, next.current - 1));
     }
-    const release = (e: KeyboardEvent) => up(e.code);
+    const release = (e: KeyboardEvent) => {
+      if (e.code === "Space") setSpace(false);
+      up(e.code);
+    };
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
     return () => {
@@ -227,36 +257,20 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
     };
   });
 
-  function pianoKey(i: number, black: boolean) {
-    const number = white.indexOf(i);
-    return <button key={i} aria-label={pitchName(base + i)}
-      data-target={!demo && target === base + i}
-      className={black ? "vk-black" : "vk-white"} aria-pressed={lit === base + i || (live && note === base + i)}
-      style={black ? { left: (positions[blacks.indexOf(i)] * 12.5) + "%" } : undefined}
-      onPointerDown={e => {
-        e.preventDefault();
-        e.currentTarget.setPointerCapture(e.pointerId);
-        down("p" + e.pointerId, base + i, e.shiftKey);
-      }}
-      onLostPointerCapture={e => up("p" + e.pointerId)}
-      onPointerUp={e => up("p" + e.pointerId)}
-      onPointerCancel={e => up("p" + e.pointerId)}
-      onClick={e => {
-        if (e.detail === 0) {
-          const id = "tap" + performance.now();
-          down(id, base + i, e.shiftKey);
-          setTimeout(() => up(id), 240);
-        }
-      }}>
-      <span>{pitchName(base + i)}</span><b>{live ? (black ? "" : number + 1) : keys[i]}</b>
-    </button>;
+  function chooseLayout(value: Layout) {
+    if (value === layout) return;
+    stop();
+    setLayout(value);
+    const start = layoutStart(preferred, value);
+    if (note < start || note > start + 12 * keyRows[value].length) setNote(preferred);
+    try { localStorage.setItem(layoutKey, value); } catch { /* storage unavailable */ }
   }
 
   function shiftOctave(delta: number) {
     stop();
     if (mode === "beatbox") { setRegister(register + delta); return; }
     setOctave(octave + delta);
-    setNote(preferred + delta * 12 + (note === preferred + 12 ? 12 : note % 12));
+    setNote((note >= base && note <= high ? note : preferred) + delta * 12);
   }
 
   const show3d = head3d && !webglLost;
@@ -314,7 +328,13 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
       <div className="vk-title">
         <div className="vk-row">
           <button aria-pressed={mode === "play" && !live} onClick={() => { seek(0); setLive(false); onMode("play"); }}>歌词演奏</button>
-          <button aria-pressed={live} onClick={() => { seek(0); setLive(true); onMode("play"); }}>实时双拼</button>
+          <button aria-pressed={live} onClick={() => {
+            seek(0);
+            const start = (octave + 1) * 12;
+            if (note < start || note > start + 12) setNote(start);
+            setLive(true);
+            onMode("play");
+          }}>实时双拼</button>
           <button aria-pressed={following} onClick={() => onMode("follow")}>歌曲跟练</button>
           <button aria-pressed={mode === "beatbox"} onClick={() => onMode("beatbox")}>口技</button>
           <button aria-pressed={creature} onClick={() => onMode("creature")}>动物声道</button>
@@ -324,7 +344,7 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
       </div>
       {creature ? <AnimalControls model={model}/> :
         mode === "beatbox" ? <BeatControls model={model}/> :
-        following ? <Follow lesson={lesson} stop={stop} base={preferred}/> : <>
+        following ? <Follow lesson={lesson} stop={stop} base={preferred} layout={layout}/> : <>
         {live ? <div className="vk-row">
           <select aria-label="演奏双拼方案" value={scheme} onChange={e => {
             stop(); setScheme(e.target.value as ShuangpinSchemeId); e.target.blur();
@@ -352,26 +372,44 @@ export function Performance({ stopRef, sentence, mode, onMode }: Props) {
       </>}
     </section>
     <section className="vk-panel vk-instrument">
+      {canChoose && <div className="vk-title vk-layout-bar">
+        <div role="group" aria-label="演奏键位" className="vk-row">
+          {(Object.keys(layouts) as Layout[]).map(id =>
+            <button key={id} aria-pressed={layout === id} onClick={e => {
+              chooseLayout(id); e.currentTarget.blur();
+            }}>{layouts[id]}</button>)}
+        </div>
+        <small>{pitchName(base + Number(raised))} – {pitchName(high + Number(raised))}</small>
+      </div>}
       <div className="vk-title">
         <div className="vk-readout" data-playing={lit != null}>
           <strong>{pitchName(shown)}</strong>
           <span>{creature ? "输入音高" : midiToHz(shown).toFixed(1) + " Hz"}</span>
         </div>
         <div className="vk-row">
+          {layout === "scale" && <button className="vk-sharp" aria-pressed={raised}
+            data-needed={!!prompt && prompt.startsWith("空格+") !== raised}
+            onClick={e => { setSharpTap(!sharpTap); e.currentTarget.blur(); }}>
+            {space ? "松开空格还原" : sharpTap ? "取消升音" : "♯ 升半音"}
+          </button>}
           {!following && !creature && <button disabled={range <= 2} onClick={() => shiftOctave(-1)}>− 八度</button>}
           {!following && !creature && <button disabled={range >= 5} onClick={() => shiftOctave(1)}>＋ 八度</button>}
           {!effect && <button aria-pressed={legato} onClick={() => setLegato(!legato)}>连奏</button>}
           {!live && mode === "play" && <button aria-pressed={hold} onClick={() => setHold(!hold)}>一字多音</button>}
         </div>
       </div>
-      <div className="vk-piano">
-        {white.map(n => pianoKey(n, false))}
-        {blacks.map(n => pianoKey(n, true))}
-      </div>
+      <PitchKeyboard layout={layout} base={base} live={live} raised={raised}
+        strikeRaised={demo && lit != null ? BLACK_KEYS.includes(lit % 12) : strikeRaised}
+        lit={live ? note : lit} prompt={prompt} down={down} up={up}/>
+      {layout !== "classic" && <small className="vk-layout-help">
+        {layout === "piano" ? "低音排 Z 起，高音排 Q 起。S D G H J 和 2 3 5 6 7 弹黑键。"
+          : "从低到高 Z、A、Q 起。按住空格升半音，触屏点「♯ 升半音」只升下一音。"}
+      </small>}
       {mode === "beatbox" ? <HumControls model={model}/> :
         !creature && <div className="vk-grid"><Fader name="vibrato"/><Fader name="glide"/></div>}
       <small>单声部 · {mode === "beatbox" ? "按住 A–K 或 MIDI 叠加哼唱，调节唇隙和软腭" :
-        creature ? "A–K 或 MIDI 控音高，松开新键回到仍按住的音" : following ? "按提示弹奏，退格回上一个音，Home 从头练" : live ? "数字 1–8 选音" : "A–K 弹白键，W E T Y U 弹黑键，叠按触发连奏"} · Esc 静音</small>
+        creature ? "A–K 或 MIDI 控音高，松开新键回到仍按住的音" : following ? "按提示弹奏，退格回上一个音，Home 从头练" : live ? "数字 1–8 选音" :
+        layout === "classic" ? "A–K 弹白键，W E T Y U 弹黑键，叠按触发连奏" : "叠按触发连奏，Shift 换音不换字"} · Esc 静音</small>
     </section>
     </div>
   </main>;

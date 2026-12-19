@@ -395,3 +395,45 @@
   .vk-model-select label { font-size: 12px; }
   .vk-model-select select { font-size: 13px; }
 }
+
+/* Stacked octaves keep the high register above the low register, like QWERTY. */
+.vk-layout-bar .vk-row { gap: 4px; }
+.vk-layout-bar button { padding: 6px 11px; font-size: 13px; }
+.vk-layout-bar small { font-variant-numeric: tabular-nums; }
+.vk-keybed { display: grid; gap: 9px; min-width: 0; }
+.vk-keybed[data-layout=piano] .vk-piano { height: clamp(108px, 16vh, 155px); }
+.vk-keybed[data-layout=piano] button { gap: 2px; padding-bottom: 8px; font-size: 17px; }
+.vk-keybed[data-layout=piano] .vk-black { height: 55%; font-size: 15px; }
+.vk-keybed[data-layout=piano] span { font-size: 12px; }
+.vk-keybed[data-layout=scale] .vk-piano {
+  height: clamp(63px, 9vh, 88px);
+  border-top: 0;
+  gap: 6px;
+}
+.vk-keybed[data-layout=scale] .vk-white {
+  justify-content: center;
+  padding: 0;
+  gap: 3px;
+  border-radius: 7px;
+  border: 1px solid #365875;
+}
+.vk-keybed[data-layout=scale] .vk-white:not([aria-pressed=true]):not([data-target=true]) {
+  color: #dff2ff;
+  background: linear-gradient(#1a344a,#112536);
+  box-shadow: inset 0 -4px #0a1621;
+}
+.vk-keybed[data-layout=scale] .vk-white:first-child span { font-weight: 700; opacity: 1; }
+.vk-keybed[data-layout=scale] .vk-white[data-prepare=true],
+.vk-instrument .vk-sharp[data-needed=true] {
+  outline: 2px solid var(--amber);
+  outline-offset: -2px;
+}
+.vk-lesson-head kbd { width: auto; min-width: 44px; padding: 0 7px; white-space: nowrap; }
+.vk-page .vk-layout-help { color: #b2d9ef; }
+@media (max-width: 700px) {
+  .vk-layout-bar .vk-row { gap: 3px; }
+  .vk-layout-bar.vk-title button { font-size: 12px; padding: 6px 7px; }
+  .vk-keybed[data-layout=scale] .vk-piano { gap: 3px; }
+  .vk-keybed[data-layout=piano] .vk-black { font-size: 14px; }
+  .vk-lesson-head kbd { font-size: 17px; }
+}

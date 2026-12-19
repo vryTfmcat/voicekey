@@ -3,7 +3,7 @@ import { engine } from "../audio/AudioEngine.ts";
 import { LanguageSelect } from "./LanguageSelect.tsx";
 import { guidance, languages, librarySongs, useVocals, type SingingLanguage } from "./vocals.ts";
 import { useXiaoheStore } from "./keyboardAudio.ts";
-import { hint, parseNumbers, pitchName, type Melody } from "./melody.ts";
+import { hint, parseNumbers, pitchName, type Layout, type Melody } from "./melody.ts";
 import { MAX_MIDI_BYTES, readMidi } from "./midiFile.ts";
 import { previewSong } from "./songPreview.ts";
 
@@ -138,7 +138,7 @@ function ImportScore({ apply, close }: { apply: (parts: Melody[]) => void; close
   </div>;
 }
 
-export function Follow({ lesson, stop, base }: { lesson: Lesson; stop: () => void; base: number }) {
+export function Follow({ lesson, stop, base, layout }: { lesson: Lesson; stop: () => void; base: number; layout: Layout }) {
   const { library, song, progress, demo, shown, syllables, speed, target } = lesson;
   const [importing, setImporting] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -192,7 +192,7 @@ export function Follow({ lesson, stop, base }: { lesson: Lesson; stop: () => voi
       <div className="vk-row" role="status">
         {demo !== null ? <strong>{lesson.resting ? "休止" : "示范中"} · {demo + 1} / {total}</strong> :
           finished ? <strong>跟练完成 · 正确率 {accuracy}%</strong> :
-          target !== undefined && <><span>请按</span><kbd>{hint(target, base)}</kbd>
+          target !== undefined && <><span>请按</span><kbd>{hint(target, base, layout)}</kbd>
             <strong>{pitchName(target)} · {syllables[shown % syllables.length]?.text}</strong>
             {wrong !== undefined && <span className="vk-miss">刚才是 {pitchName(wrong)}，再试一次</span>}</>}
       </div>
@@ -206,12 +206,12 @@ export function Follow({ lesson, stop, base }: { lesson: Lesson; stop: () => voi
         return <button key={index} aria-current={index === shown} data-past={index < shown}
           title={pitchName(n.midi) + " · " + (n.duration / speed).toFixed(2) + " 秒"}
           onClick={() => restart(index)}>
-          <small>{pitchName(n.midi)}</small><b>{hint(n.midi, base)}</b>
+          <small>{pitchName(n.midi)}</small><b>{hint(n.midi, base, layout).replace("空格+", "♯")}</b>
           <span>{label}</span>
           <i style={{ width: Math.min(100, 40 * n.duration * song.bpm / 60) + "%" }}/>
         </button>;
       })}
     </div>
-    <small>按对才前进，长条表示长音。点击音符从该处重练，示范从当前音开始。键盘自动切换八度。</small>
+    <small>按对才前进，长条表示长音。点击音符从该处重练，示范从当前音开始。超出音域会自动换八度。{layout === "scale" && "♯ 表示按住空格再弹。"}</small>
   </>;
 }

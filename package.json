@@ -1,6 +1,6 @@
 {
   "name": "voicekey",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "语键 VoiceKey — 基于双拼/全拼与物理声道合成的离线中文发声键盘",
   "license": "MIT",
