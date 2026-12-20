@@ -6,5 +6,6 @@ export type Page = "keyboard" | "practice" | "studio" | "learn" | "learn-rules" 
 
 export function pageFromHash(): Page {
   const hash = window.location.hash.slice(1);
+  if (hash === "learn-ipa") return "learn";
   return hash === "learn" || hash === "learn-rules" || hash === "practice" || hash === "studio" || isInstrument(hash) ? hash : "keyboard";
 }

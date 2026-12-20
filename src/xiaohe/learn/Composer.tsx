@@ -43,6 +43,7 @@ export function Keys({
   next = "",
   press,
   wrong,
+  listenKeys,
 }: {
   canto: boolean;
   vowel: boolean;
@@ -51,6 +52,7 @@ export function Keys({
   next?: string;
   press: (key: string, shift: boolean) => void;
   wrong?: string;
+  listenKeys?: string;
 }) {
   return (
     <div className="lk-board">
@@ -62,6 +64,7 @@ export function Keys({
                 ? k.toLowerCase()
                 : ["", "高平", "高升", "中平", "低降", "低升", "低平"][Number(k)] || undefined
               : (vowel && !shift ? rh : on)[k];
+            if (listenKeys && !listenKeys.includes(k)) return <span className="lk-unused" key={k} />;
             return (
               <button
                 key={k}
@@ -78,7 +81,7 @@ export function Keys({
           })}
         </div>
       ))}
-      {!canto && (
+      {!canto && !listenKeys && (
         <div className="lk-shift">
           <button aria-pressed={shift} className={next.startsWith("⇧") ? "next" : ""} onClick={toggle}>
             ⇧ 补辅音

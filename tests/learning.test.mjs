@@ -55,3 +55,12 @@ test('a missed card is due immediately and a clean run increases its interval', 
   assert.equal(recordResult(second,true,now).due,now+3*86400000);
   assert.equal(recordResult(second,false,now).streak,0);
 });
+
+test('intro pairs change only the vowel key, not the onset or coda', () => {
+  for (const [one, two, keys] of [['ship', 'sheep', 'JS'], ['lip', 'leap', 'JS'], ['pick', 'peak', 'JS'], ['bad', 'bed', 'AE']]) {
+    const [a, b] = [one, two].map(word => englishUnits(word)[0].keys);
+    assert.equal(a.length, 3);
+    assert.equal(a[1] + b[1], keys);
+    assert.deepEqual(b, [a[0], keys[1], a[2]]);
+  }
+});

@@ -742,6 +742,24 @@ try {
   await learnButton('night').waitFor();
   await learnButton('knight').click();
   assert.equal(await learn.locator('.lk-result').innerText(), 'knight');
+  await learnButton('音标键盘').click();
+  assert.equal(await learn.locator('.lk-board button').count(), 2);
+  await page.keyboard.press('j');
+  await learnButton('▶ 听整词 ship').waitFor();
+  await page.waitForFunction(() => window.voiceLevel > 0.001);
+  await learn.locator('[data-key="S"]').click();
+  await learnButton('▶ 听整词 sheep').click();
+  for (const [i, pair] of ['lip / leap', 'pick / peak', 'ship / sheep'].entries()) {
+    await learnButton('换一组词 · ' + (i + 1) + '/3').click();
+    await learnButton('去拼 ' + pair + ' →').waitFor();
+  }
+  await learnButton('去拼 ship / sheep →').click();
+  assert.equal(await learnText.inputValue(), 'ship sheep');
+  for (const vowel of ['j', 's']) {
+    await page.keyboard.type('x' + vowel);
+    await page.keyboard.press('Shift+p');
+  }
+  await learn.locator('.good').waitFor();
   await learnButton('粤语').click();
   await learnButton('自选词句').click();
   await learnText.fill('你好');

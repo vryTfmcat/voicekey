@@ -456,3 +456,11 @@
     margin-top: 5px;
   }
 }
+
+.lk-row span.lk-unused {
+  background: #0b1721;
+  border-radius: 8px;
+  border-bottom: 2px solid #172935;
+}
+.lk-sounds { gap: 12px; justify-content: center; }
+.lk-sounds a { color: var(--teal); font-size: 14px; margin-right: 12px; }

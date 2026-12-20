@@ -4,10 +4,11 @@ import { asKey, lessons, cantoLessons, recordResult, type RecordEntry } from "./
 import { on, rh, loadWords, englishUnits, cantonUnits, type Unit } from "./phonetics.ts";
 import { useSpeaker } from "./speaker.ts";
 import { Keys, Composer } from "./Composer.tsx";
+import { SoundKeys } from "./SoundKeys.tsx";
 import { Rules } from "./Rules.tsx";
 import "./learning.css";
 
-type Mode = "cards" | "custom" | "write";
+type Mode = "sounds" | "cards" | "custom" | "write";
 type Book = { stats: Record<string, RecordEntry>; saved: string[] };
 const storage = "voicekey.learn.v1";
 function readBook(): Book {
@@ -42,7 +43,7 @@ export default function Learning({
     [storageError, setStorageError] = useState(false);
   const [state, setState] = useState("loading"),
     [canto, setCanto] = useState(false),
-    [mode, setMode] = useState<Mode>("cards");
+    [mode, setMode] = useState<Mode>(() => location.hash === "#learn-ipa" ? "sounds" : "cards");
   const [level, setLevel] = useState(0),
     [review, setReview] = useState<string[][] | null>(null),
     [index, setIndex] = useState(0),
@@ -99,13 +100,28 @@ export default function Learning({
   function tab(next: Mode) {
     restart();
     setMode(next);
+    if (!rules) history.replaceState(null, "", next === "sounds" ? "#learn-ipa" : "#learn");
     setReview(null);
   }
+  useEffect(() => {
+    function route() {
+      if (location.hash === "#learn-ipa") {
+        changeLang(false);
+        tab("sounds");
+      } else if (location.hash === "#learn" && mode === "sounds") tab("cards");
+    }
+    window.addEventListener("hashchange", route);
+    return () => window.removeEventListener("hashchange", route);
+  }, [mode, canto, rules]);
+  useEffect(() => {
+    if (!rules && mode === "sounds" && location.hash === "#learn") history.replaceState(null, "", "#learn-ipa");
+  }, [rules, mode]);
   function changeLang(y: boolean) {
     if (y === canto) return;
     start(0);
     setCanto(y);
     setMode("cards");
+    history.replaceState(null, "", "#learn");
     setBlind(false);
     const first = y ? "我想學廣東話" : "communication";
     setDraft(first);
@@ -158,6 +174,9 @@ export default function Learning({
         </div>
         {!rules && (
           <div className="lk-line">
+            {!canto && <button aria-pressed={mode === "sounds"} onClick={() => tab("sounds")}>
+              音标键盘
+            </button>}
             <button aria-pressed={mode === "cards"} onClick={() => tab("cards")}>
               入门卡片
             </button>
@@ -309,7 +328,14 @@ export default function Learning({
                   </a>
                   <TractCanvas focused getMouthWord={() => null} />
                 </aside>
-                {mode === "write" ? (
+                {mode === "sounds" ? (
+                  <SoundKeys speak={speak} stop={stop} practice={(words) => {
+                    tab("custom");
+                    setBlind(false);
+                    setDraft(words);
+                    setCustom(words);
+                  }} />
+                ) : mode === "write" ? (
                   <Composer key={lang(canto)} canto={canto} speak={speak} stop={stop} />
                 ) : (
                   !!units.length && (
