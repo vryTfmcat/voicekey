@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { initChimera } from '../src/wasm/chimera.ts';
 import { lessons, cantoLessons, recordResult } from '../src/xiaohe/learn/lessons.ts';
+import { MONOPHTHONGS, DIPHTHONGS, CONSONANTS, CONTRAST_SETS } from '../src/xiaohe/learn/ipaChartData.ts';
 
 await initChimera(readFileSync(new URL('../src/wasm/chimera.wasm', import.meta.url)));
 const { indexWords, englishUnits, cantonUnits, utter, reverse, on, rh } = await import('../src/xiaohe/learn/phonetics.ts');
@@ -62,5 +63,37 @@ test('intro pairs change only the vowel key, not the onset or coda', () => {
     assert.equal(a.length, 3);
     assert.equal(a[1] + b[1], keys);
     assert.deepEqual(b, [a[0], keys[1], a[2]]);
+  }
+});
+
+test('IPA reference chart symbols and example words match VoiceKey mappings', () => {
+  assert.equal(MONOPHTHONGS.length, 12);
+  assert.equal(DIPHTHONGS.length, 5);
+  assert.equal(CONSONANTS.length, 24);
+  for (const item of [...MONOPHTHONGS, ...DIPHTHONGS]) {
+    assert.equal(rh[item.key], item.ipa, `vowel ${item.key}`);
+    for (const word of item.words) {
+      const units = englishUnits(word);
+      assert.ok(units.some(u => u.keys[u.split] === item.key), `${item.key} missing in ${word}`);
+    }
+  }
+  for (const item of CONSONANTS) {
+    assert.equal(on[item.key], item.ipa, `consonant ${item.key}`);
+    for (const word of item.words) {
+      const units = englishUnits(word);
+      assert.ok(units.some(u => u.keys.some((k, i) => i !== u.split && k.endsWith(item.key))), `${item.key} missing in ${word}`);
+    }
+  }
+  for (const set of CONTRAST_SETS) {
+    for (const [one, two] of set.pairs) {
+      const [a, b] = [one, two].map(word => englishUnits(word)[0]);
+      assert.equal(a.keys[a.split], set.keys[0], `${set.id} ${one}`);
+      assert.equal(b.keys[b.split], set.keys[1], `${set.id} ${two}`);
+      assert.deepEqual(
+        a.keys.filter((_, i) => i !== a.split),
+        b.keys.filter((_, i) => i !== b.split),
+        `${set.id} frame ${one}/${two}`
+      );
+    }
   }
 });

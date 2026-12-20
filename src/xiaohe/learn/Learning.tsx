@@ -329,7 +329,7 @@ export default function Learning({
                   <TractCanvas focused getMouthWord={() => null} />
                 </aside>
                 {mode === "sounds" ? (
-                  <SoundKeys speak={speak} stop={stop} practice={(words) => {
+                  <SoundKeys disabled={rules} speak={speak} stop={stop} practice={(words) => {
                     tab("custom");
                     setBlind(false);
                     setDraft(words);
